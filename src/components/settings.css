@@ -45,13 +45,13 @@
 .settings-selection { display:grid; place-items:center; width:18px; height:18px; border-radius:50%; }
 .settings-theme[aria-pressed='true'] .settings-selection { color:var(--settings-cta-ink); background:var(--settings-cta); }
 .settings-palette { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:3px; }
-#settings-dialog .settings-palette button { display:grid; place-items:center; min-width:0; min-height:38px; padding:3px; border:0; border-radius:10px; background:transparent; cursor:pointer; }
-#settings-dialog .settings-palette button:hover { background:var(--settings-field); }
-#settings-dialog .settings-palette button[aria-pressed='true'] { background:var(--settings-selected); }
+#settings-dialog .settings-palette button { display:grid; place-items:center; min-width:0; min-height:38px; padding:3px; border:1px solid transparent; border-radius:999px; background:transparent; cursor:pointer; }
+#settings-dialog .settings-palette button:is(:hover,[aria-pressed='true']) { border-color:#262626; background:transparent; }
+:root[data-theme='light'] #settings-dialog .settings-palette button:is(:hover,[aria-pressed='true']) { border-color:#e5e5e5; }
 .settings-color { display:grid; place-items:center; width:min(100%,25px); aspect-ratio:1; border-radius:50%; color:white; }
-#settings-dialog .flow-dialog-footer { display:flex; justify-content:space-between; align-items:center; padding:14px 20px 18px; min-height:0; border:0; background:transparent; box-shadow:none; }
+#settings-dialog .flow-dialog-footer { display:flex; justify-content:flex-end; align-items:center; padding:12px 20px 18px; min-height:0; border:0; background:transparent; box-shadow:none; }
 .settings-saved { display:flex; align-items:center; gap:5px; color:var(--settings-muted); font-size:11px; }
-#settings-dialog .settings-done { height:36px; min-width:76px; padding:0 17px; border:0; border-radius:999px; background:var(--settings-cta); color:var(--settings-cta-ink); font:500 12px 'Instrument Sans Variable',sans-serif; cursor:pointer; }
+#settings-dialog .settings-done { height:36px; min-width:0; padding:0 14px; border:0; border-radius:999px; background:var(--settings-cta); color:var(--settings-cta-ink); font:500 12px 'Instrument Sans Variable',sans-serif; cursor:pointer; }
 #settings-dialog .settings-done:hover { opacity:.84; }
 #settings-dialog button { transition:background-color 160ms ease,color 160ms ease,opacity 160ms ease,transform 150ms cubic-bezier(.22,1,.36,1); }
 #settings-dialog button:active { transform:scale(.97); }
@@ -82,3 +82,14 @@
   #settings-dialog button { transition:none; }
   .cloud-sync-action[data-sync-state='pending'] .cloud-sync-label { color:var(--muted); background:none; }
 }
+
+.settings-segmented { display:flex; gap:3px; padding:3px; border-radius:999px; background:var(--settings-field); }
+#settings-dialog .settings-segmented button { flex:1; min-height:32px; border:0; border-radius:999px; background:transparent; color:var(--settings-muted); font:450 13px 'Instrument Sans Variable',sans-serif; cursor:pointer; }
+#settings-dialog .settings-segmented button[aria-pressed='true'] { background:var(--settings-selected); color:var(--settings-ink); }
+.settings-switches { display:grid; gap:4px; }
+#settings-dialog .settings-switches button { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; padding:4px 0; border:0; background:transparent; color:var(--settings-ink); text-align:left; font:450 13px 'Instrument Sans Variable',sans-serif; cursor:pointer; }
+.settings-switch { position:relative; flex:none; width:34px; height:20px; border-radius:999px; background:var(--settings-selected); transition:background 150ms ease; }
+.settings-switch::after { content:''; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:var(--settings-muted); transition:transform 150ms ease; }
+[aria-checked='true'] > .settings-switch { background:var(--flow-accent); }
+[aria-checked='true'] > .settings-switch::after { transform:translateX(14px); background:white; }
+@media(prefers-reduced-motion:reduce) { .settings-switch,.settings-switch::after { transition:none; } }

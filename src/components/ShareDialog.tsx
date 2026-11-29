@@ -125,7 +125,7 @@ export default function ShareDialog({ documentId, title, getCurrent, onClose, on
       <Icon name="globe" size={17} />
       <div className="share-access-text">
         <strong>{record ? 'Anyone with the link' : 'Share a read-only link'}</strong>
-        <p id="share-dialog-description">{record ? 'Can view · Cannot edit' : 'Only this page will be shared.'}</p>
+        <span id="share-dialog-description" className="settings-sr-only">{record ? 'Can view · Cannot edit' : 'Only this page will be shared.'}</span>
       </div>
     </div>
     {record ? <>
@@ -158,7 +158,7 @@ export default function ShareDialog({ documentId, title, getCurrent, onClose, on
         {operation === 'create' ? 'Creating link…' : error ? 'Retry' : 'Create link'}
       </button>}
       {operation === 'create' && <p className="share-status" role="status">
-        {progress !== null && progress < 100 ? 'Uploading · ' + progress + '%' : 'Checking cloud copy…'} You can close this window.
+        {progress !== null && progress < 100 ? 'Uploading · ' + progress + '%' : 'Checking cloud copy…'}
       </p>}
     </>}
     {error && <p className="share-error" role="alert">{error}</p>}
