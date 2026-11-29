@@ -73,6 +73,7 @@ function useTreeActions(actions: TreeActions): TreeActions {
 
 // Warm the preview's module on idle without blocking the editor or changing
 // mobile layout. This removes a cold-import pause on the first preview.
+function warmDrawModule() { void import('./draw/DrawPage').catch(() => {}); }
 function warmPreviewModule() {
   void import('./components/MarkdownPreview');
 }
@@ -163,6 +164,9 @@ export default function App() {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>('dark');
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => parseAccentTheme(readPrefs().accentTheme));
+  const [diagramStyle, setDiagramStyle] = useState<'sketch' | 'clean'>(() => readPrefs().diagramStyle === 'clean' ? 'clean' : 'sketch');
+  const [htmlRuntimeControls, setHtmlRuntimeControls] = useState(() => readPrefs().htmlRuntimeControls !== false);
+  const [htmlFollowLight, setHtmlFollowLight] = useState(() => readPrefs().htmlFollowLight === true);
   const [mode, setMode] = useState<Mode>('write');
   const [architecturePage, setArchitecturePage] = useState<string | null>(null);
   const [closingPreview, setClosingPreview] = useState(false);
@@ -448,10 +452,10 @@ export default function App() {
   }, [compact]);
   useEffect(() => {
     if (!loaded) return;
-    savePrefs({ theme, accentTheme, mode, sidebarOpen, activeDocumentId: activeId,
+    savePrefs({ theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeDocumentId: activeId,
       activeWorkspaceId: workspaceId, recentIds,
       splitPercent: storedSplitPercent });
-  }, [loaded, theme, accentTheme, mode, sidebarOpen, activeId, workspaceId, recentIds, storedSplitPercent]);
+  }, [loaded, theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeId, workspaceId, recentIds, storedSplitPercent]);
 
   const flush = useCallback((id: string) => {
     const timer = saveTimers.current.get(id);
@@ -1732,7 +1736,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           {...treeActions}
         />
         <div className="sidebar-bottom">
-          <a className="draw-sidebar-entry" href="/draw"><Icon name="edit" size={16} /> Draw screenshots</a>
+          <a className="draw-sidebar-entry" href="/draw" onPointerEnter={warmDrawModule} onPointerDown={warmDrawModule} onFocus={warmDrawModule}><Icon name="edit" size={16} /> Draw screenshots</a>
           {cloudState === 'off' ? <button className="sidebar-bottom-action" disabled={!loaded}
             title="Privately back up every workspace and page to cloud storage. No public links are created."
             onClick={() => { void turnOnBackup(); }}><Icon name="download" size={16} /> Enable cloud sync</button>
@@ -1781,7 +1785,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
               <span className="mode-label">{item.charAt(0).toUpperCase() + item.slice(1)}</span>
             </motion.button>)}
           </div>
-          <motion.a href="/draw" className="draw-entry" title="Open Draw screenshot annotator" aria-label="Open Draw screenshot annotator"
+          <motion.a href="/draw" onPointerEnter={warmDrawModule} onPointerDown={warmDrawModule} onFocus={warmDrawModule} className="draw-entry" title="Open Draw screenshot annotator" aria-label="Open Draw screenshot annotator"
             whileHover={motionOff || compact ? undefined : { y: -1 }}
             whileTap={motionOff ? undefined : { scale: 0.985 }}
             transition={motionOff ? { duration: 0 } : { duration: 0.17, ease: [0.22, 1, 0.36, 1] }}>
@@ -1864,7 +1868,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
               {(presentationMode !== 'write' || (closingPreview && animatePaneLayout)) && (active?.asset
                 ? <AssetPreview document={active} src={assetView?.id === active.id ? assetView.url : null} onExport={() => exportDocument(active)} theme={theme} />
                 : architectureVisible ? <ArchitecturePreview key={activeId} markdown={previewText} onFallback={() => setArchitecturePage(null)}/>
-                : <MarkdownPreview key={active?.id || 'preview'} markdown={previewText} sourceLanguage={active?.language} scrollRef={previewScrollRef} theme={theme} onToggleTask={onToggleTask} onSvgEdit={onSvgEdit} />)}
+                : <MarkdownPreview key={active?.id || 'preview'} markdown={previewText} sourceLanguage={active?.language} scrollRef={previewScrollRef} theme={theme} diagramStyle={diagramStyle} htmlFollowLight={htmlFollowLight} onToggleTask={onToggleTask} onSvgEdit={onSvgEdit} />)}
             </Suspense>
           </motion.div>
         </section>
@@ -1921,7 +1925,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
             onClose={() => setShareOpen(false)} />)}
       {settingsOpen && <DialogFrame id="settings-dialog" title="Settings" icon="settings"
         describedBy="settings-description" onClose={() => setSettingsOpen(false)}
-        footer={<><span className="settings-saved"><Icon name="check" size={13} /> Saved automatically</span><button type="button" className="settings-done" onClick={() => setSettingsOpen(false)}>Done</button></>}>
+        footer={<button type="button" className="settings-done" onClick={() => setSettingsOpen(false)}>Done</button>}>
         <p id="settings-description" className="settings-description">Make Flow feel like yours.</p>
         <section className="settings-group" aria-labelledby="settings-appearance-title">
           <h3 id="settings-appearance-title">Appearance</h3>
@@ -1944,8 +1948,28 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           <div className="settings-palette" role="group" aria-label="Accent color">
             {ACCENT_THEMES.map(option => <button key={option.id} type="button" title={option.label}
               aria-label={option.label} aria-pressed={option.id === accentTheme} onClick={() => setAccentTheme(option.id)}>
-              <span className="settings-color" style={{ backgroundColor: `var(--palette-${option.id}-600)` }}>{option.id === accentTheme && <Icon name="check" size={13} />}</span>
+              <span className="settings-color" style={{ backgroundColor: `var(--palette-${option.id}-600)` }}></span>
             </button>)}
+          </div>
+        </section>
+        <section className="settings-group" aria-labelledby="settings-diagram-title">
+          <h3 id="settings-diagram-title">Architecture diagrams</h3>
+          <div className="settings-segmented" role="group" aria-label="Diagram style">
+            {(['sketch', 'clean'] as const).map(option => <button type="button" key={option}
+              aria-pressed={diagramStyle === option} onClick={() => setDiagramStyle(option)}>
+              {option === 'sketch' ? 'Sketch' : 'Clean'}
+            </button>)}
+          </div>
+        </section>
+        <section className="settings-group" aria-labelledby="settings-html-title">
+          <h3 id="settings-html-title">HTML preview</h3>
+          <div className="settings-switches">
+            <button type="button" role="switch" aria-checked={htmlRuntimeControls} onClick={() => setHtmlRuntimeControls(v => !v)}>
+              <span>Floating runtime controls</span><span className="settings-switch" aria-hidden="true" />
+            </button>
+            <button type="button" role="switch" aria-checked={htmlFollowLight} onClick={() => setHtmlFollowLight(v => !v)}>
+              <span>Match light appearance</span><span className="settings-switch" aria-hidden="true" />
+            </button>
           </div>
         </section>
       </DialogFrame>}

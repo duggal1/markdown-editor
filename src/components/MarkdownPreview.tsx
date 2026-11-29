@@ -1,4 +1,5 @@
 import { TaskCheck } from './TaskCheck';
+import ArchitectureDiagram from './ArchitectureDiagram';
 import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ReactNode } from 'react';
 import { SvgInspector } from './SvgInspector';
@@ -39,6 +40,8 @@ const safeMarkdownHtml = {
   },
 };
 const ThemeContext = createContext<'light' | 'dark'>('light');
+const DiagramContext = createContext<'sketch' | 'clean'>('sketch');
+const HtmlLightContext = createContext(false);
 const SvgEditContext = createContext<((source: string, next: string, line: number) => boolean) | null>(null);
 const LineContext = createContext(0);
 const SourceLineMapContext = createContext<readonly number[] | undefined>(undefined);
@@ -160,7 +163,9 @@ function HtmlCanvas({ source, embedded = false, scrollRef }: {
     const timer = window.setTimeout(() => setRendered(source), delay);
     return () => clearTimeout(timer);
   }, [source]);
-  const documentHtml = useMemo(() => htmlPreviewDocument(rendered), [rendered]);
+  const theme = useContext(ThemeContext);
+  const followLight = useContext(HtmlLightContext);
+  const documentHtml = useMemo(() => htmlPreviewDocument(rendered, { forceLight: followLight && theme === 'light' }), [rendered, followLight, theme]);
   useEffect(() => {
     const parent = scrollRef?.current;
     if (!parent) return;
@@ -281,6 +286,9 @@ function VirtualCodeBlock({ code, rawLanguage }: { code: string; rawLanguage: st
   </div>;
 }
 function CodeBlock({ code, rawLanguage, line }: { code: string; rawLanguage: string; line?: number }) {
+  const theme = useContext(ThemeContext);
+  const style = useContext(DiagramContext);
+  if (rawLanguage.toLowerCase() === 'mermaid') return <ArchitectureDiagram source={code} theme={theme} style={style} />;
   if (isSvgCode(code, rawLanguage)) return <SvgCanvas source={code} line={line} />;
   return <SourceCodeBlock code={code} rawLanguage={rawLanguage} />;
 }
@@ -579,10 +587,12 @@ function VirtualMarkdown({ markdown, scrollRef }: {
     </div>
   </article>;
 }
-function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, onToggleTask = null, onSvgEdit = null }: {
+function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, diagramStyle = 'sketch', htmlFollowLight = false, onToggleTask = null, onSvgEdit = null }: {
   markdown: string; sourceLanguage?: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   theme: 'light' | 'dark';
+  diagramStyle?: 'sketch' | 'clean';
+  htmlFollowLight?: boolean;
   onToggleTask?: ((line: number, checked: boolean) => void) | null;
   onSvgEdit?: ((source: string, next: string, line: number) => boolean) | null;
 }) {
@@ -640,7 +650,7 @@ function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, onToggleT
         ? <VirtualMarkdown markdown={value} scrollRef={scrollRef} />
         : <article className="markdown-preview"><MarkdownChunk markdown={repaired.markdown} sourceLines={repaired.sourceLines} /></article>;
   return <TaskToggleContext.Provider value={onToggleTask}>
-    <ThemeContext.Provider value={theme}><SvgEditContext.Provider value={onSvgEdit}>{body}</SvgEditContext.Provider></ThemeContext.Provider>
+    <ThemeContext.Provider value={theme}><DiagramContext.Provider value={diagramStyle}><HtmlLightContext.Provider value={htmlFollowLight}><SvgEditContext.Provider value={onSvgEdit}>{body}</SvgEditContext.Provider></HtmlLightContext.Provider></DiagramContext.Provider></ThemeContext.Provider>
   </TaskToggleContext.Provider>;
 }
 export default memo(MarkdownPreview);
