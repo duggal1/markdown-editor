@@ -21,3 +21,8 @@
 .architecture-empty strong,.architecture-empty p { width:100%; margin:0; }
 .architecture-limit { color:var(--arch-orange); font-size:12px; }
 @media(max-width:800px) { .architecture-mode-bar { padding-inline:8px; } .architecture-toolbar { gap:5px; } }
+
+/* Flow's selected accent is also the active toolbar ink. Neutral surfaces stay neutral. */
+.architecture-preview { --arch-card:#141414; --arch-ink:#f4f4f5; --arch-muted:#a3a3a3; }
+:root[data-theme=light] .architecture-preview { --arch-card:#fafafa; --arch-ink:#18181b; --arch-muted:#737373; }
+.architecture-toolbar button[aria-pressed=true] { color:var(--flow-accent); }
