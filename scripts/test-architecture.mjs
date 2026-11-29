@@ -18,3 +18,20 @@ assert.equal(large.nodes.length,240);assert.equal(large.truncated,true);
 const layout=layoutArchitecture(graph);assert.equal(layout.nodes.length,graph.nodes.length);
 for(const n of layout.nodes) assert.ok(n.x>=0&&n.y>=0&&n.x+n.width<=layout.width&&n.y+n.height<=layout.height);
 console.log('Architecture tree, nesting, source labels, explicit flows, cycles and bounded layout passed.');
+
+import {architectureColors, ARCHITECTURE_INKS, sketchOutline, architectureConnector} from '../src/lib/architectureStyle.ts';
+for (const accent of Object.keys(ARCHITECTURE_INKS)) {
+  for (const count of [0,1,2,3,10,11,100]) {
+    const colors=architectureColors(count,accent);
+    assert.equal(colors.length,count);
+    assert.equal(colors.filter(c=>c===ARCHITECTURE_INKS[accent]).length,count?Math.max(1,Math.round(count*.3)):0);
+    assert.deepEqual(colors,architectureColors(count,accent));
+    if(count>=10) assert.ok(new Set(colors).size>=6);
+  }
+  assert.equal(new Set(architectureColors(10,accent,true)).size,1);
+}
+assert.notDeepEqual(architectureColors(12,'orange'),architectureColors(12,'blue'));
+assert.match(sketchOutline(0,0,120,50),/Q/);
+assert.doesNotMatch(sketchOutline(0,0,120,50),/NaN|Infinity/);
+assert.match(architectureConnector(30,20,10,50,100),/^M 30 20[\s\S]*L 50 100$/);
+console.log('Accent distribution, deterministic rounded geometry and curved connector endpoints passed.');

@@ -1,5 +1,6 @@
 import { TaskCheck } from './TaskCheck';
 import ArchitectureDiagram from './ArchitectureDiagram';
+import { DEFAULT_ACCENT, type AccentTheme } from '../lib/accentTheme';
 import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ReactNode } from 'react';
 import { SvgInspector } from './SvgInspector';
@@ -41,6 +42,7 @@ const safeMarkdownHtml = {
 };
 const ThemeContext = createContext<'light' | 'dark'>('light');
 const DiagramContext = createContext<'sketch' | 'clean'>('sketch');
+const DiagramAccentContext = createContext<AccentTheme>(DEFAULT_ACCENT);
 const HtmlLightContext = createContext(false);
 const SvgEditContext = createContext<((source: string, next: string, line: number) => boolean) | null>(null);
 const LineContext = createContext(0);
@@ -288,7 +290,8 @@ function VirtualCodeBlock({ code, rawLanguage }: { code: string; rawLanguage: st
 function CodeBlock({ code, rawLanguage, line }: { code: string; rawLanguage: string; line?: number }) {
   const theme = useContext(ThemeContext);
   const style = useContext(DiagramContext);
-  if (rawLanguage.toLowerCase() === 'mermaid') return <ArchitectureDiagram source={code} theme={theme} style={style} />;
+  const accent = useContext(DiagramAccentContext);
+  if (rawLanguage.toLowerCase() === 'mermaid') return <ArchitectureDiagram source={code} theme={theme} style={style} accent={accent} />;
   if (isSvgCode(code, rawLanguage)) return <SvgCanvas source={code} line={line} />;
   return <SourceCodeBlock code={code} rawLanguage={rawLanguage} />;
 }
@@ -587,10 +590,11 @@ function VirtualMarkdown({ markdown, scrollRef }: {
     </div>
   </article>;
 }
-function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, diagramStyle = 'sketch', htmlFollowLight = false, onToggleTask = null, onSvgEdit = null }: {
+function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, accent = DEFAULT_ACCENT, diagramStyle = 'sketch', htmlFollowLight = false, onToggleTask = null, onSvgEdit = null }: {
   markdown: string; sourceLanguage?: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
   theme: 'light' | 'dark';
+  accent?: AccentTheme;
   diagramStyle?: 'sketch' | 'clean';
   htmlFollowLight?: boolean;
   onToggleTask?: ((line: number, checked: boolean) => void) | null;
@@ -650,7 +654,7 @@ function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, diagramSt
         ? <VirtualMarkdown markdown={value} scrollRef={scrollRef} />
         : <article className="markdown-preview"><MarkdownChunk markdown={repaired.markdown} sourceLines={repaired.sourceLines} /></article>;
   return <TaskToggleContext.Provider value={onToggleTask}>
-    <ThemeContext.Provider value={theme}><DiagramContext.Provider value={diagramStyle}><HtmlLightContext.Provider value={htmlFollowLight}><SvgEditContext.Provider value={onSvgEdit}>{body}</SvgEditContext.Provider></HtmlLightContext.Provider></DiagramContext.Provider></ThemeContext.Provider>
+    <ThemeContext.Provider value={theme}><DiagramContext.Provider value={diagramStyle}><DiagramAccentContext.Provider value={accent}><HtmlLightContext.Provider value={htmlFollowLight}><SvgEditContext.Provider value={onSvgEdit}>{body}</SvgEditContext.Provider></HtmlLightContext.Provider></DiagramAccentContext.Provider></DiagramContext.Provider></ThemeContext.Provider>
   </TaskToggleContext.Provider>;
 }
 export default memo(MarkdownPreview);

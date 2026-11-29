@@ -1867,8 +1867,8 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
             <Suspense fallback={<div className="preview-loading">Rendering…</div>}>
               {(presentationMode !== 'write' || (closingPreview && animatePaneLayout)) && (active?.asset
                 ? <AssetPreview document={active} src={assetView?.id === active.id ? assetView.url : null} onExport={() => exportDocument(active)} theme={theme} />
-                : architectureVisible ? <ArchitecturePreview key={activeId} markdown={previewText} onFallback={() => setArchitecturePage(null)}/>
-                : <MarkdownPreview key={active?.id || 'preview'} markdown={previewText} sourceLanguage={active?.language} scrollRef={previewScrollRef} theme={theme} diagramStyle={diagramStyle} htmlFollowLight={htmlFollowLight} onToggleTask={onToggleTask} onSvgEdit={onSvgEdit} />)}
+                : architectureVisible ? <ArchitecturePreview key={activeId} markdown={previewText} accent={accentTheme} onFallback={() => setArchitecturePage(null)}/>
+                : <MarkdownPreview key={active?.id || 'preview'} markdown={previewText} sourceLanguage={active?.language} scrollRef={previewScrollRef} theme={theme} accent={accentTheme} diagramStyle={diagramStyle} htmlFollowLight={htmlFollowLight} onToggleTask={onToggleTask} onSvgEdit={onSvgEdit} />)}
             </Suspense>
           </motion.div>
         </section>

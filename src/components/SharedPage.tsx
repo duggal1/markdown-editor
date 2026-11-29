@@ -3,6 +3,7 @@ import MarkdownPreview from './MarkdownPreview';
 import { FlowMark, Icon } from './Icons';
 import { downloadMarkdown } from '../lib/document';
 import { readPrefs } from '../lib/store';
+import { parseAccentTheme } from '../lib/accentTheme';
 import { MAX_CLOUD_BYTES } from '../lib/sharing';
 
 type PublicPage = {
@@ -140,7 +141,7 @@ export default function SharedPage() {
           <div className="shared-document">
             <h1 className="shared-title">{page.title}</h1>
             <MarkdownPreview markdown={page.markdown} sourceLanguage={page.language}
-              theme={theme} scrollRef={scrollRef} />
+              theme={theme} accent={parseAccentTheme(readPrefs().accentTheme)} diagramStyle={readPrefs().diagramStyle === 'clean' ? 'clean' : 'sketch'} scrollRef={scrollRef} />
           </div>
         </div>}
   </main>;
