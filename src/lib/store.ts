@@ -17,6 +17,7 @@ export type FlowDocument = {
 };
 export type Preferences = {
   theme: Theme; accentTheme?: AccentTheme; mode: Mode; sidebarOpen: boolean;
+  diagramStyle?: 'sketch' | 'clean'; htmlRuntimeControls?: boolean; htmlFollowLight?: boolean;
   activeWorkspaceId: string; activeDocumentId: string; recentIds: string[];
   expandedWorkspaceIds?: string[];
   splitPercent?: number;

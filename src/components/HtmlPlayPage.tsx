@@ -5,7 +5,7 @@ import RuntimeSelect, { type RuntimeOption } from './RuntimeSelect';
 import IPhoneFrame from './IPhoneFrame';
 import { tabletViewport, fitDevice, type TabletOrientation } from '../lib/deviceViewport';
 import { htmlPreviewDocument } from '../lib/htmlPreview';
-import { loadDoc, type FlowDocument } from '../lib/store';
+import { loadDoc, readPrefs, type FlowDocument } from '../lib/store';
 import { decodeLocalHtmlId } from '../lib/localHtmlId';
 import HtmlSiteDialog from './HtmlSiteDialog';
 import { isHtmlPage } from '../lib/siteHosting';
@@ -75,7 +75,13 @@ export default function HtmlPlayPage() {
   const tablet = device === 'tablet';
   const [fpsLimit, setFpsLimit] = useState(0);
   const [observedFps, setObservedFps] = useState<number | null>(null);
-  const [controlsVisible, setControlsVisible] = useState(true);
+  const [controlsVisible, setControlsVisible] = useState(() => readPrefs().htmlRuntimeControls !== false);
+  const [forceLight, setForceLight] = useState(() => LOCAL && readPrefs().htmlFollowLight === true && readPrefs().theme === 'light');
+  useEffect(() => {
+    const onPrefs = () => { const prefs = readPrefs(); setControlsVisible(prefs.htmlRuntimeControls !== false); setForceLight(LOCAL && prefs.htmlFollowLight === true && prefs.theme === 'light'); };
+    window.addEventListener('storage', onPrefs);
+    return () => window.removeEventListener('storage', onPrefs);
+  }, []);
   const [expanded, setExpanded] = useState(false);
   const [left, setLeft] = useState(14);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -236,8 +242,8 @@ export default function HtmlPlayPage() {
   // The original iPhone artboard is 340×700. Its iframe viewport is 306×623
   // after the supplied 44px top inset. Scale the entire artboard uniformly.
   const html = useMemo(() => source ? htmlPreviewDocument(source, {
-    runtime: true, route: frameRoute,
-  }) : null, [source, frameRoute]);
+    runtime: true, route: frameRoute, forceLight,
+  }) : null, [source, frameRoute, forceLight]);
   const dimensions = resolution === 'auto' ? null : PRESETS[resolution];
   const selectedWidth = dimensions?.[0] || 0;
   const selectedHeight = dimensions?.[1] || 0;
