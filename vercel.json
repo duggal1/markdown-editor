@@ -5,6 +5,9 @@
     },
     "api/draw-review.js": {
       "maxDuration": 45
+    },
+    "api/flow-ai.js": {
+      "maxDuration": 90
     }
   },
   "rewrites": [

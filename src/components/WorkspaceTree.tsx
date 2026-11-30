@@ -6,7 +6,7 @@ import type { FlowDocument, Folder, Workspace } from '../lib/store';
 import type { SearchHit } from '../lib/searchIndex';
 import { WORKSPACE_ROOT as ROOT, readClosedTree, writeClosedTree, toggleTreeNode, expandTreeNodes, pageRevealPath } from '../lib/treeDisclosure';
 import './workspace-tree.css';
-import { isScopedPlanner, plannerId, type PlannerKind } from '../lib/planner';
+import { isScopedPlanner, type PlannerKind } from '../lib/planner';
 
 type Props = {
   workspaces: Workspace[]; folders: Folder[]; documents: FlowDocument[]; allDocuments: FlowDocument[];
@@ -72,7 +72,7 @@ function Rename({ title, onSave, onCancel }: { title: string; onSave: (s: string
 }
 function WorkspaceTree({
   workspaces, folders, documents, allDocuments, activeId, activeWorkspaceId, selectedFolderId, search, searchHits, searchPending, newFolderId, reveal,
-  onOpen, onOpenPlanner, onSelectFolder, onNewPageInSelection, onNewDocument, onNewFolder, onRenameFolder, onRenameDocument, onDuplicateDocument, onTogglePin, onMovePage, onDeleteFolder, onDeleteDocument,
+  onOpen, onSelectFolder, onNewPageInSelection, onNewDocument, onNewFolder, onRenameFolder, onRenameDocument, onDuplicateDocument, onTogglePin, onMovePage, onDeleteFolder, onDeleteDocument,
 }: Props) {
   const [closed, setClosed] = useState<Set<string>>(() => readClosedTree());
   const closedRef = useRef(closed);
@@ -83,7 +83,7 @@ function WorkspaceTree({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor));
   const byId = useMemo(() => new Map(documents.map(doc => [doc.id, doc])), [documents]);
   const allById = useMemo(() => new Map(allDocuments.map(doc => [doc.id, doc])), [allDocuments]);
-  const pinned = useMemo(() => allDocuments.filter(doc => Number.isFinite(doc.pinnedAt) && (doc.pinnedAt ?? 0) > 0)
+  const pinned = useMemo(() => allDocuments.filter(doc => Number.isFinite(doc.pinnedAt) && (doc.pinnedAt ?? 0) > 0 && !doc.plannerKind)
     .sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) || a.id.localeCompare(b.id)), [allDocuments]);
   const folderNames = useMemo(() => new Map(folders.map(folder => [folder.id, folder.name])), [folders]);
   const hitsById = useMemo(() => new Map(searchHits.map(hit => [hit.id, hit])), [searchHits]);
@@ -214,35 +214,6 @@ function WorkspaceTree({
       {expanded && children.length > 0 && <div role="group">{children.map(child => row(child, depth + 1))}</div>}
     </div>;
   }
-  function plannerLink(kind: PlannerKind, workspaceId: string, folderId?: string, depth = 1) {
-    const id = plannerId(kind, workspaceId, folderId);
-    const label = kind === 'todo' ? 'To-do' : 'Memory';
-    return <div className="planner-pin-row">
-      <button type="button" className="planner-tree-row" style={{ paddingInlineStart: 5 + depth * 14 }}
-        aria-current={activeId === id ? 'page' : undefined} onClick={() => onOpenPlanner(kind, workspaceId, folderId)}>
-        <Icon name={kind === 'todo' ? 'check' : 'history'} size={15}/><span>{label}</span>
-      </button>
-      {pinButton(id, label, !!allById.get(id)?.pinnedAt, { kind, workspaceId, folderId })}
-    </div>;
-  }
-  function plannerFolder(folder: Folder) {
-    const id = 'planner-folder-' + folder.id;
-    const open = !closed.has(id);
-    const active = activeId === plannerId('todo', folder.workspaceId, folder.id);
-    return <div role="treeitem" aria-level={2} aria-expanded={open} aria-selected={active}>
-      <div className="planner-tree-branch">
-        <button type="button" className={'planner-tree-chevron' + (open ? ' is-open' : '')}
-          aria-label={(open ? 'Collapse ' : 'Expand ') + 'To-do in ' + folder.name} onClick={() => toggle(id)}><Icon name="chevron" size={12}/></button>
-        <button type="button" className="planner-tree-row" aria-current={active ? 'page' : undefined}
-          onClick={() => onOpenPlanner('todo', folder.workspaceId, folder.id)}>
-          <TreeGlyph kind="folder" open={open}/><span>To-do</span>
-        </button>
-        {pinButton(plannerId('todo', folder.workspaceId, folder.id), 'To-do · ' + folder.name,
-          !!allById.get(plannerId('todo', folder.workspaceId, folder.id))?.pinnedAt, { kind: 'todo', workspaceId: folder.workspaceId, folderId: folder.id })}
-      </div>
-      {open && <div role="group">{plannerLink('memory', folder.workspaceId, folder.id, 2)}</div>}
-    </div>;
-  }
   return <>
     <div className="private-tree-heading">
       <span>{searching ? 'Search results' : 'Private'}</span>
@@ -290,7 +261,7 @@ function WorkspaceTree({
               <button type="button" className="private-add-child" aria-label={'Add page to ' + folder.name} onClick={() => { expand(folder.id); onNewDocument(folder.workspaceId, folder.id); }}><Icon name="plus" size={14}/></button>
               {more(folder.id, 'folder', folder.name)}
             </DropRow>
-            {open && <div role="group">{plannerFolder(folder)}{(tree.children.get('folder:' + folder.id) || []).map(doc => row(doc, 1))}</div>}
+            {open && <div role="group">{(tree.children.get('folder:' + folder.id) || []).map(doc => row(doc, 1))}</div>}
           </div>;
         })}
         <div className="workspace-root" role="treeitem" aria-level={1} aria-expanded={!closed.has(ROOT)} aria-selected={selectedFolderId === null}>
@@ -305,8 +276,6 @@ function WorkspaceTree({
               onClick={() => { expand(ROOT); onNewDocument(defaultWorkspace); }}><Icon name="plus" size={14}/></button>
           </DropRow>
           {!closed.has(ROOT) && <div className="workspace-root-children" role="group">
-        {defaultWorkspace && plannerLink('todo', defaultWorkspace)}
-        {defaultWorkspace && plannerLink('memory', defaultWorkspace)}
         {tree.roots.map(doc => row(doc, 1))}
         <DropRow id="root" destination={{}} className="private-root-drop">
           <button type="button" disabled={!defaultWorkspace} onClick={() => onNewDocument(defaultWorkspace)}><Icon name="plus" size={15}/> Add new</button>

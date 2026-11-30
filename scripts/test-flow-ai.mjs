@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { generateMarkdown, validMarkdownRequest } from '../server/flow-ai.js';
+const packet = (delta, finish_reason = null) => 'data: ' + JSON.stringify({choices:[{delta,finish_reason}]}) + '\n\n';
+const stream = packet({reasoning_content:'private'}) + packet({content:'# Todo\n'}) + packet({content:'- [ ] Ship'}) + packet({},'stop') + 'data: [DONE]\n\n';
+const fake = source => async () => new Response(source);
+let deltas = '';
+assert.equal(await generateMarkdown({input:'Todo',apiKey:'test',fetcher:fake(stream),onDelta: value => deltas += value}), '# Todo\n- [ ] Ship\n');
+assert.equal(deltas,'# Todo\n- [ ] Ship');
+await assert.rejects(generateMarkdown({input:'Todo',apiKey:'test',fetcher:fake(stream.replace('data: [DONE]',''))}), /Incomplete/);
+await assert.rejects(generateMarkdown({input:'Todo',apiKey:'test',fetcher:fake(packet({content:'partial'},'length')+'data: [DONE]\n')}), /Incomplete/);
+assert.equal(validMarkdownRequest({input:'Todo'}),true);
+assert.equal(validMarkdownRequest({input:' '}),false);
+assert.equal(validMarkdownRequest({input:'x',repositories:'x'.repeat(6001)}),false);
+console.log('Flow AI stream completion, reasoning exclusion and input limits passed.');

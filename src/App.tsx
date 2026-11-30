@@ -42,7 +42,7 @@ import {
 } from './lib/store';
 
 const MarkdownPreview = lazy(() => import('./components/MarkdownPreview'));
-const PlannerPage = lazy(() => import('./components/PlannerPage'));
+const FlowAI = lazy(() => import('./components/FlowAI'));
 
 type TreeActions = Pick<ComponentProps<typeof WorkspaceTree>,
   'onOpen' | 'onOpenPlanner' | 'onSelectFolder' | 'onNewPageInSelection' | 'onNewDocument' | 'onNewFolder' | 'onRenameFolder' | 'onRenameDocument' |
@@ -194,6 +194,7 @@ export default function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [htmlSurfaceTone, setHtmlSurfaceTone] = useState<'dark' | 'light'>('dark');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [flowAIOpen, setFlowAIOpen] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
   const [autoFormatting, setAutoFormatting] = useState(false);
   const autoFormatInFlight = useRef(false);
@@ -745,20 +746,6 @@ export default function App() {
     flush(id);
   }
 
-  const editPlanner = useCallback((id: string, change: (source: string) => string) => {
-    const current = live.current.get(id);
-    if (!current?.plannerKind) return;
-    const next = change(current.markdown);
-    if (next === current.markdown) return;
-    onEditorChange(next, id);
-    if (activeIdRef.current === id) setPreviewText(next);
-    flush(id);
-  }, [onEditorChange, flush]);
-
-  const editActivePlanner = useCallback((change: (source: string) => string) => {
-    editPlanner(activeId, change);
-  }, [activeId, editPlanner]);
-
   const makeDocument = useCallback((targetWorkspace?: string, targetFolder?: string, parentId?: string) => {
     if (!workspaces.length) return;
     const target = targetWorkspace || workspaceId || workspaces[0].id;
@@ -777,6 +764,25 @@ export default function App() {
     void saveDoc(doc).catch(() => setSaveState('error'));
     window.requestAnimationFrame(() => editorRef.current?.focus());
   }, [selectDocument, workspaceId, workspaces]);
+
+  async function createAIDocument(markdown: string) {
+    const folder = folders.find(item => item.id === selectedFolderId);
+    const target = folder?.workspaceId || workspaceId || workspaces[0]?.id;
+    if (!target) throw Error('No workspace selected.');
+    const title = inferTitle(markdown, 'markdown');
+    const slug = title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70) || 'document';
+    let fileName = slug + '.md', n = 2;
+    const names = new Set([...live.current.values()].filter(doc => doc.workspaceId === target && doc.folderId === folder?.id).map(doc => doc.fileName));
+    while (names.has(fileName)) fileName = slug + '-' + n++ + '.md';
+    const stamp = Date.now();
+    const doc: FlowDocument = { id: uid(), workspaceId: target, folderId: folder?.id, title, titleAuto: false, fileName, fileType:'text', language:'markdown', markdown, createdAt:stamp, updatedAt:stamp };
+    await saveDoc(doc);
+    live.current.set(doc.id,doc);
+    setDocs(items => [doc,...items]);
+    setQuery('');
+    selectDocument(doc.id);
+    setFlowAIOpen(false);
+  }
 
   function createPageInSelection() {
     const folder = folders.find(item => item.id === selectedFolderId);
@@ -1360,9 +1366,6 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     void importFiles(Array.from(event.dataTransfer.files));
   }
   const active = live.current.get(activeId) || docs.find(doc => doc.id === activeId);
-  const plannerMemory = active?.plannerKind === 'todo'
-    ? [live.current.get(plannerId('memory', active.workspaceId))?.markdown,
-      active.folderId ? live.current.get(plannerId('memory', active.workspaceId, active.folderId))?.markdown : ''].filter(Boolean).join('\n\n') : '';
   const activeFileLanguage = active?.language || languageForFile(active?.fileName || '');
   const activeRepairLanguage = useMemo(() => active && !active.asset
     ? repairLanguage(active.markdown.slice(0, 8192), activeFileLanguage) : null, [active, activeFileLanguage]);
@@ -1385,7 +1388,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     // The worker returns relevance ranking. Do not sort by modification time.
     return searchResults.flatMap(hit => {
       const doc = byId.get(hit.id);
-      return doc ? [doc] : [];
+      return doc && !doc.plannerKind ? [doc] : [];
     });
   }, [docs, query, searchResults]);
   useEffect(() => {
@@ -1686,7 +1689,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     // Deletion uses current refs and the existing guarded persistence path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, docs, activeId]);
-  const previousPageId = recentIds.find(id => id !== activeId && live.current.has(id));
+  const previousPageId = recentIds.find(id => id !== activeId && live.current.has(id) && !live.current.get(id)?.plannerKind);
   const treeActions = useTreeActions({
     onOpen: selectDocument, onOpenPlanner: openPlanner, onSelectFolder: setSelectedFolderId, onNewPageInSelection: createPageInSelection,
     onNewFolder: createFolder, onNewDocument: makeDocument,
@@ -1724,6 +1727,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         <button type="button" className="private-new-page" onClick={createPageInSelection}>
           <Icon name="edit" size={17}/> New page <kbd>+</kbd>
         </button>
+        <button type="button" className="private-new-page" onClick={() => setFlowAIOpen(true)}><Icon name="edit" size={17}/> Ask Flow AI</button>
         <WorkspaceTree
           workspaces={workspaces} documents={matching} allDocuments={docs} folders={folders} newFolderId={newFolderId}
           activeId={activeId} activeWorkspaceId={workspaceId} selectedFolderId={folders.some(folder => folder.id === selectedFolderId) ? selectedFolderId : null} reveal={treeReveal}
@@ -1839,8 +1843,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           onWheelCapture={claimEditorScroll}
           onTouchStartCapture={claimEditorScroll}
           onKeyDownCapture={claimEditorScroll}>
-          {active?.plannerKind ? <Suspense fallback={<div className="preview-loading">Opening planner…</div>}><PlannerPage key={active.id} kind={active.plannerKind} markdown={active.markdown} memory={plannerMemory}
-            scope={folders.find(folder => folder.id === active.folderId)?.name || 'Workspace'} onEdit={editActivePlanner} /></Suspense> : active?.asset ? <AssetPreview document={active} src={assetView?.id === active.id ? assetView.url : null} onExport={() => exportDocument(active)} theme={theme} /> : active && <MarkdownEditor key={active.id} documentId={active.id} initialText={active.markdown}
+          {active?.asset ? <AssetPreview document={active} src={assetView?.id === active.id ? assetView.url : null} onExport={() => exportDocument(active)} theme={theme} /> : active && <MarkdownEditor key={active.id} documentId={active.id} initialText={active.markdown}
             fileLanguage={activeFileLanguage} viewRef={editorRef} onChange={onEditorChange} onPosition={onEditorPosition} />}
         </section>
         <section className="preview-pane" inert={presentationMode === 'write'} data-glass={activeHtml ? htmlSurfaceTone : undefined}
@@ -1901,6 +1904,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
             }}><Icon name="download" size={15}/><span>Export as PDF</span><small>.pdf</small></button>
         </motion.div>}
       </AnimatePresence>, document.body)}
+      {flowAIOpen && <Suspense fallback={null}><FlowAI onClose={() => setFlowAIOpen(false)} onCreate={createAIDocument}/></Suspense>}
       {shareOpen && active && !active.plannerKind && (activeHtml || Boolean(readSiteRecord(active.id))
         ? <HtmlSiteDialog key={active.id} documentId={active.id}
             title={live.current.get(active.id)?.title || active.title}
