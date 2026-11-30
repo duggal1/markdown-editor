@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { utils, write } from 'xlsx';
+import { spreadsheetToMarkdown, escapeSpreadsheetCell } from '../src/lib/spreadsheetFormat.ts';
+import { isSpreadsheetFile } from '../src/lib/spreadsheetLimits.ts';
+import { badgeFor, rehypeTableBadges } from '../src/lib/tableBadges.ts';
+const encode = s=>new TextEncoder().encode(s);
+const csv = spreadsheetToMarkdown(encode('Name,ID,Status,Notes\r\n"Smith, Jane",00123,Verified,"x|y\nsecond line"\r\n'), 'leads.csv');
+assert.match(csv,/\| Name \| ID \| Status \| Notes \|/);
+assert.match(csv,/Smith, Jane \| 00123 \| Verified \| x&#124;y<br>second line/);
+assert.equal(escapeSpreadsheetCell('<script>*x*|\\'), '&#60;script&#62;&#42;x&#42;&#124;&#92;');
+assert.match(spreadsheetToMarkdown(encode('A\tB\n1\t2'), 'a.tsv'), /\| A \| B \|/);
+const book = utils.book_new();
+utils.book_append_sheet(book,utils.aoa_to_sheet([['Name','Status'],['Ramp','Active']]),'Leads');
+utils.book_append_sheet(book,utils.aoa_to_sheet([['Revenue'],[100]]),'Finance');
+for (const bookType of ['xlsx','xls','xlsb','ods']) {
+  const bytes = write(book,{type:'array',bookType});
+  const md = spreadsheetToMarkdown(new Uint8Array(bytes),'report.'+bookType);
+  assert.match(md,/## Leads/); assert.match(md,/## Finance/); assert.match(md,/\| Ramp \| Active \|/);
+}
+assert.equal(isSpreadsheetFile('report.XLSX'),true);
+assert.equal(isSpreadsheetFile('report.md'),false);
+assert.throws(()=>spreadsheetToMarkdown(new Uint8Array(),'empty.csv'));
+assert.equal(badgeFor('Verified'),'green'); assert.equal(badgeFor('Failed'),'rose'); assert.equal(badgeFor('Pending'),'orange');
+assert.equal(badgeFor('Series A'),badgeFor('series a'));
+const el=(tagName,children)=>({type:'element',tagName,children});
+const txt=value=>({type:'text',value});
+const status=el('td',[txt('Verified')]), amount=el('td',[txt('$100')]);
+const tree=el('table',[el('thead',[el('tr',[el('th',[txt('Status')]),el('th',[txt('Revenue')])])]),el('tbody',[el('tr',[status,amount])])]);
+rehypeTableBadges()(tree); assert.equal(status.children[0].properties.className[1],'flow-table-badge-green'); assert.equal(amount.children[0].type,'text');
+console.log('Spreadsheet parsing, literal cells, multi-sheet workbooks and semantic badges passed.');

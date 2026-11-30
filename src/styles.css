@@ -258,6 +258,19 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   .markdown-preview tbody tr { transition:none; }
 }
 .markdown-preview td code, .markdown-preview th code { white-space:nowrap; }
+/* Existing table geometry stays untouched; only categorical values use flat tags. */
+.flow-table-badge { display:inline-flex; align-items:center; width:fit-content; max-width:100%; padding:1px 6px; border:0; box-shadow:none; border-radius:8px; font-size:12px; line-height:16px; font-weight:400; overflow-wrap:anywhere; background:color-mix(in srgb,var(--badge-600) 15%,transparent); color:var(--badge-500); }
+.flow-table-badge-neutral { --badge-600:#737373; --badge-500:var(--text); }
+.flow-table-badge-blue { --badge-600:#2563eb; --badge-500:#3b82f6; }
+.flow-table-badge-violet { --badge-600:#7c3aed; --badge-500:#8b5cf6; }
+.flow-table-badge-purple { --badge-600:#9333ea; --badge-500:#a855f7; }
+.flow-table-badge-green { --badge-600:#16a34a; --badge-500:#22c55e; }
+.flow-table-badge-orange { --badge-600:#ea580c; --badge-500:#f97316; }
+.flow-table-badge-rose { --badge-600:#e11d48; --badge-500:#f43f5e; }
+.flow-table-badge-fuchsia { --badge-600:#c026d3; --badge-500:#d946ef; }
+.flow-table-badge-sky { --badge-600:#0284c7; --badge-500:#0ea5e9; }
+:root[data-theme='light'] .flow-table-badge { color:color-mix(in srgb,var(--badge-600) 86%,#171717); }
+:root[data-theme='light'] .flow-table-badge-neutral { color:#404040; }
 .markdown-preview img { max-width: 100%; height: auto; border-radius: 4px; }
 .markdown-preview mark { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--strong); padding: 0 2px; border-radius: 1px; }
 .markdown-preview u { text-decoration-thickness: 1px; text-underline-offset: 3px; }

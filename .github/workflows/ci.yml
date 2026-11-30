@@ -23,6 +23,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run test:format
+      - run: npm run test:spreadsheet
       - run: npm run test:lists
       - run: npm run test:code-repair
       - run: npm run test:icons

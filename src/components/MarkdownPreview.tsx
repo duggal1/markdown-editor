@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { SvgInspector } from './SvgInspector';
 import { cancelNavigation, navigateScroll } from '../lib/scrollMotion';
 import { rehypePreviewColors } from '../lib/previewColors';
+import { rehypeTableBadges } from '../lib/tableBadges';
 import { hexOccurrences } from '../lib/hexColor';
 import { htmlPreviewDocument } from '../lib/htmlPreview';
 import ReactMarkdown from 'react-markdown';
@@ -434,7 +435,7 @@ function rehypeTaskRows() {
 }
 const MarkdownChunk = memo(function MarkdownChunk({ markdown, lineOffset = 0, sourceLines }: { markdown: string; lineOffset?: number; sourceLines?: readonly number[] }) {
   return <LineContext.Provider value={lineOffset}><SourceLineMapContext.Provider value={sourceLines}><ReactMarkdown remarkPlugins={[remarkGfm, remarkSvgBlocks]}
-    rehypePlugins={[rehypeRaw, [rehypeSanitize, safeMarkdownHtml], rehypePreviewColors, rehypeTaskRows]}
+    rehypePlugins={[rehypeRaw, [rehypeSanitize, safeMarkdownHtml], rehypePreviewColors, rehypeTaskRows, rehypeTableBadges]}
     components={components}>{markdown}</ReactMarkdown></SourceLineMapContext.Provider></LineContext.Provider>;
 });
 function VirtualMarkdown({ markdown, scrollRef }: {
