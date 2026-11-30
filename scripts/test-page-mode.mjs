@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { readPageMode, rememberPageMode } from '../src/lib/pageMode.ts';
+const values = new Map();
+const storage = {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+assert.equal(readPageMode('new','split',storage),'split');
+rememberPageMode('a','preview',storage); rememberPageMode('b','write',storage);
+assert.equal(readPageMode('a','split',storage),'preview');
+assert.equal(readPageMode('b','split',storage),'write');
+assert.equal(readPageMode('c','split',storage),'split');
+assert.equal(readPageMode('legacy','preview',storage),'preview');
+values.set('flow.page.mode.v1.a','garbage'); assert.equal(readPageMode('a','split',storage),'split');
+assert.equal(readPageMode('x','split',{getItem(){throw Error('unavailable')}}),'split');
+assert.doesNotThrow(()=>rememberPageMode('x','preview',{setItem(){throw Error('quota')}}));
+console.log('Per-document mode restoration and Split defaults passed.');
