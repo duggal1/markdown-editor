@@ -228,3 +228,17 @@ assert.match(app, /const restored = data\.documents\.map\(doc => doc\.id === sel
 assert.match(app, /const deadline = performance\.now\(\) \+ 6/);
 assert.match(app, /startupPending\.current\.delete\(id\)\) \{/);
 assert.match(app, /if \(startupPending\.current\.size\) maintenanceTimer = window\.setTimeout\(repairInactive, 32\)/);
+
+const kindJs = ts.transpileModule(read('src/lib/fileKind.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { fileKind } = await import('data:text/javascript;base64,' + Buffer.from(kindJs).toString('base64'));
+assert.equal(fileKind({fileName:'leads.CSV',language:'markdown'}),'csv');
+assert.equal(fileKind({fileName:'finance.xlsx',language:'markdown'}),'excel');
+assert.equal(fileKind({fileName:'dashboard.html'}),'html');
+assert.equal(fileKind({fileName:'notes.md',language:'markdown'}),'markdown');
+assert.equal(fileKind({fileName:'page.ts',language:'typescript'}),'code');
+assert.equal(fileKind({fileType:'image'}),'image');
+assert.match(tree,/invalidTargets\.has\(doc\.id\)/);
+assert.match(tree,/data: \{ docId: doc\.id \}/);
+assert.match(tree,/setTimeout\(\(\) => expand\(hoverTarget\), 420\)/);
+assert.match(tree,/pinned active=\{/);
+console.log('File-kind routing and responsive drag target guards passed.');
