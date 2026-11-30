@@ -23,6 +23,7 @@ import { detectRawCode, isMarkdownFile, languageForFile, normalizeMixedContent }
 import { svgPreviewDocument } from './lib/svgPreview';
 import { locateSvgSource } from './lib/svgPalette';
 import { readTextImport } from './lib/textImport';
+import { isSpreadsheetFile, readSpreadsheetAsMarkdown } from './lib/spreadsheetImport';
 import { formatPlainTextAsMarkdown, shouldAutoFormatPaste, isFragmentedMarkdownCapture, MAX_MANUAL_FORMAT_CHARS } from './lib/autoMarkdown';
 import { formatMarkdownAction } from './lib/autoMarkdownAction';
 import { repairLanguage } from './lib/codeRepair';
@@ -1119,7 +1120,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
       const href = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = href;
-      link.download = doc.fileName || doc.title;
+      link.download = doc.fileName && !doc.asset && isSpreadsheetFile(doc.fileName) ? doc.fileName.replace(/\.[^.]+$/, '.md') : doc.fileName || doc.title;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -1268,13 +1269,16 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
       const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
       const image = !svg && (supportedImage || /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(file.name));
       const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const spreadsheet = isSpreadsheetFile(file.name);
       const recognizedText = svg || file.type.startsWith('text/') ||
         /^(application\/(?:json|javascript|xml|x-javascript|x-yaml|yaml|toml|graphql))$/i.test(file.type) ||
         Boolean(languageForFile(file.name)) || isMarkdownFile(file.name) ||
         /\.(txt|csv|tsv|log|ini|cfg|env|gitignore|editorconfig)$/i.test(file.name);
-      let binary = !image && !pdf && Boolean(file.type && !recognizedText);
+      let binary = !image && !pdf && !spreadsheet && Boolean(file.type && !recognizedText);
       let markdown = '';
-      if (pdf) {
+      if (spreadsheet) {
+        markdown = await readSpreadsheetAsMarkdown(file);
+      } else if (pdf) {
         // Heavy extraction only enters the browser when the first PDF is imported.
         const { readPdfAsMarkdown } = await import('./lib/pdfImport');
         markdown = await readPdfAsMarkdown(file);
@@ -1297,7 +1301,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         title: file.name.replace(/\\.[^.]+$/, '') || file.name,
         // A successfully imported PDF becomes editable Markdown, not a binary attachment.
         fileName: pdf ? file.name.replace(/\\.pdf$/i, '.md') : file.name, fileType,
-        language: fileType === 'text' && !isMarkdownFile(file.name) && !pdf
+        language: spreadsheet ? 'markdown' : fileType === 'text' && !isMarkdownFile(file.name) && !pdf
           ? (svg ? 'svg' : languageForFile(file.name)) || detectRawCode(markdown) || undefined : undefined,
         asset: image || binary ? file : undefined,
         titleAuto: false, createdAt: now, updatedAt: now,
