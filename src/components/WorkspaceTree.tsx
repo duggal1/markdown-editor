@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, closestCenter, type DragEndEvent, type CollisionDetection } from '@dnd-kit/core';
+import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, closestCenter, type DragEndEvent, type DragOverEvent, type CollisionDetection } from '@dnd-kit/core';
 import { Icon, SuppliedIcon } from './Icons';
+import { fileKind } from '../lib/fileKind';
 import type { FlowDocument, Folder, Workspace } from '../lib/store';
 import type { SearchHit } from '../lib/searchIndex';
 import { WORKSPACE_ROOT as ROOT, readClosedTree, writeClosedTree, toggleTreeNode, expandTreeNodes, pageRevealPath } from '../lib/treeDisclosure';
@@ -28,17 +29,42 @@ type Props = {
 };
 type Menu = { id: string; kind: 'page' | 'folder'; x: number; y: number };
 type Destination = { parentId?: string; folderId?: string };
-const collision: CollisionDetection = args => args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
+const collision: CollisionDetection = args => {
+  if (!args.pointerCoordinates) return closestCenter(args);
+  const hits = pointerWithin(args);
+  if (hits.length) return hits;
+  const p = args.pointerCoordinates;
+  const near = args.droppableContainers.filter(container => {
+    const r = args.droppableRects.get(container.id);
+    return r && p.x >= r.left - 5 && p.x <= r.right + 5 && p.y >= r.top - 4 && p.y <= r.bottom + 4;
+  });
+  return near.length ? closestCenter({ ...args, droppableContainers: near }) : [];
+};
 function DropRow({ id, destination, className, style, children, disabled = false }: {
   id: string; destination: Destination; className: string; style?: CSSProperties; children: ReactNode; disabled?: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'target:' + id, data: destination, disabled });
   return <div ref={setNodeRef} className={className + (isOver ? ' is-drop' : '')} style={style}>{children}</div>;
 }
-function DragLabel({ doc, onOpen }: { doc: FlowDocument; onOpen: (id: string) => void }) {
-  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: doc.id });
-  return <button ref={setNodeRef} type="button" className={'filetree-label' + (isDragging ? ' is-dragging' : '')}
-    onClick={() => onOpen(doc.id)} title={doc.title} {...attributes} {...listeners}>{doc.title || 'Untitled'}</button>;
+function DragLabel({ doc, onOpen, pinned = false, active = false }: { doc: FlowDocument; onOpen: (id: string) => void; pinned?: boolean; active?: boolean }) {
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: (pinned ? 'pinned:' : 'page:') + doc.id, data: { docId: doc.id } });
+  return <button ref={setNodeRef} type="button" className={(pinned ? 'pinned-page-open' : 'filetree-label') + ' flow-drag-label' + (isDragging ? ' is-dragging' : '')}
+    onClick={() => onOpen(doc.id)} title={doc.title} aria-current={active ? 'page' : undefined} {...attributes} {...listeners}>
+    {pinned && <FileGlyph doc={doc}/>}<span>{doc.title || 'Untitled'}</span>
+  </button>;
+}
+function FileGlyph({ doc }: { doc: FlowDocument }) {
+  const kind = fileKind(doc);
+  if (kind === 'markdown' || kind === 'binary') return <TreeGlyph kind="file"/>;
+  const paths = {
+    csv: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 8h6M5 10h6M5 12h6',
+    excel: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 8l4 4m0-4-4 4',
+    html: 'M3 2h6l4 4v8H3z M9 2v4h4 M6 8l-2 2 2 2m4-4 2 2-2 2',
+    image: 'M2 3h12v10H2z M2 11l4-4 3 3 2-2 3 3 M10 5h.1',
+    pdf: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 9h6m-6 2h4',
+    code: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 8l-1.5 2L5 12m6-4 1.5 2L11 12 M9 7l-2 6'
+  };
+  return <svg className={'workspace-glyph flow-file-glyph kind-'+kind} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]}/></svg>;
 }
 
 // Purpose-drawn 16px navigation glyphs, separate from the general icon system.
@@ -80,9 +106,21 @@ function WorkspaceTree({
   const [menu, setMenu] = useState<Menu | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor));
+  const [hoverTarget, setHoverTarget] = useState<string | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 3 } }), useSensor(KeyboardSensor));
   const byId = useMemo(() => new Map(documents.map(doc => [doc.id, doc])), [documents]);
   const allById = useMemo(() => new Map(allDocuments.map(doc => [doc.id, doc])), [allDocuments]);
+  const invalidTargets = useMemo(() => {
+    const invalid = new Set<string>();
+    if (!moving) return invalid;
+    invalid.add(moving);
+    for (const doc of allDocuments) {
+      const seen = new Set<string>();
+      let id = doc.parentId;
+      while (id && !seen.has(id)) { if (id === moving) { invalid.add(doc.id); break; } seen.add(id); id = allById.get(id)?.parentId; }
+    }
+    return invalid;
+  }, [moving, allDocuments, allById]);
   const pinned = useMemo(() => allDocuments.filter(doc => Number.isFinite(doc.pinnedAt) && (doc.pinnedAt ?? 0) > 0 && !doc.plannerKind)
     .sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) || a.id.localeCompare(b.id)), [allDocuments]);
   const folderNames = useMemo(() => new Map(folders.map(folder => [folder.id, folder.name])), [folders]);
@@ -149,11 +187,20 @@ function WorkspaceTree({
     setMenu(old => old?.id === id ? null : { id, kind, x: Math.max(8, Math.min(rect.left, innerWidth - 208)),
       y: Math.max(8, Math.min(rect.bottom + 4, innerHeight - 220)) });
   }
+  useEffect(() => {
+    if (!moving || !hoverTarget || !closedRef.current.has(hoverTarget)) return;
+    const timer = window.setTimeout(() => expand(hoverTarget), 420);
+    return () => window.clearTimeout(timer);
+  }, [moving, hoverTarget, expand]);
+  function dragOver(event: DragOverEvent) {
+    const target = event.over?.data.current as Destination | undefined;
+    setHoverTarget(target ? target.parentId || target.folderId || ROOT : null);
+  }
   function dropped(event: DragEndEvent) {
-    setMoving(null);
-    const id = String(event.active.id);
+    setMoving(null); setHoverTarget(null);
+    const id = String(event.active.data.current?.docId || '');
     const destination = event.over?.data.current as Destination | undefined;
-    if (!destination || destination.parentId === id) return;
+    if (!id || !destination || destination.parentId === id) return;
     const { parentId, folderId } = destination;
     let ancestor = parentId;
     const seen = new Set([id]);
@@ -195,13 +242,13 @@ function WorkspaceTree({
     const expanded = !closed.has(doc.id);
     return <div className="private-page-group" key={doc.id} role="treeitem" aria-selected={doc.id === activeId} aria-level={depth + 1}
       aria-expanded={children.length ? expanded : undefined}>
-      <DropRow id={doc.id} destination={{ parentId: doc.id }} disabled={!!doc.asset || moving === doc.id}
+      <DropRow id={doc.id} destination={{ parentId: doc.id }} disabled={!!doc.asset || invalidTargets.has(doc.id)}
         className={'filetree-row private-page-row' + (doc.id === activeId ? ' is-active' : '')}
         style={{ paddingInlineStart: 5 + Math.min(depth, 12) * 14 }}>
         <button type="button" className={'private-page-icon' + (children.length && expanded ? ' is-open' : '')}
           aria-label={children.length ? (expanded ? 'Collapse ' : 'Expand ') + doc.title : 'Open ' + doc.title}
           onClick={() => children.length ? toggle(doc.id) : onOpen(doc.id)}>
-          <span className="private-file-icon">{doc.fileType === 'image' ? <Icon name="svg" size={16}/> : <TreeGlyph kind="file"/>}</span>
+          <span className="private-file-icon"><FileGlyph doc={doc}/></span>
           {children.length > 0 && <span className="private-chevron"><Icon name="chevron" size={13}/></span>}
         </button>
         {editing === doc.id ? <Rename title={doc.title} onSave={value => { onRenameDocument(doc.id, value); setEditing(null); }}
@@ -222,12 +269,12 @@ function WorkspaceTree({
         <button type="button" title="New page" aria-label="New page" disabled={!defaultWorkspace}
           onClick={onNewPageInSelection}><Icon name="plus" size={16}/></button></div>}
     </div>
-    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={e => setMoving(String(e.active.id))}
-      onDragEnd={dropped} onDragCancel={() => setMoving(null)}>
+    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={e => setMoving(String(e.active.data.current?.docId || ''))}
+      onDragOver={dragOver} onDragEnd={dropped} onDragCancel={() => { setMoving(null); setHoverTarget(null); }}>
     <div className="filetree-scroll private-tree" role="tree" aria-label={searching ? 'Search results' : 'Private pages'}>
       {searching ? <>
         {documents.map(doc => <div key={doc.id} role="treeitem" aria-selected={doc.id === activeId} className={'filetree-result' + (doc.id === activeId ? ' is-active' : '')}>
-          <button type="button" className="filetree-result-open" onClick={() => onOpen(doc.id)}><TreeGlyph kind="file"/>
+          <button type="button" className="filetree-result-open" onClick={() => onOpen(doc.id)}><FileGlyph doc={doc}/>
             <span className="filetree-result-copy"><span className="filetree-result-title">{doc.title}</span>
               <span className="filetree-result-path" title={breadcrumb(doc)}>{breadcrumb(doc)}</span>
               <span className="filetree-result-snippet">{hitsById.get(doc.id)?.snippet}</span></span>
@@ -238,10 +285,7 @@ function WorkspaceTree({
           <div className="pinned-pages-heading" aria-hidden="true">Pinned</div>
           {pinned.map(doc => <div key={doc.id} role="treeitem" aria-level={1} aria-selected={doc.id === activeId}
             className={'filetree-row pinned-page-row' + (doc.id === activeId ? ' is-active' : '')}>
-            <button type="button" className="pinned-page-open" title={doc.title} aria-current={doc.id === activeId ? 'page' : undefined}
-              onClick={() => onOpen(doc.id)}>
-              <Icon name="pin" size={15}/><span>{doc.title || 'Untitled'}</span>
-            </button>
+            <DragLabel doc={doc} onOpen={onOpen} pinned active={doc.id === activeId}/>
             {pinButton(doc.id, doc.title, true)}
           </div>)}
         </div>}
@@ -284,7 +328,7 @@ function WorkspaceTree({
         </div>
       </>}
     </div>
-    {createPortal(<DragOverlay dropAnimation={null}>{moving && <div className="flow-drag-overlay"><TreeGlyph kind="file"/><span>{allById.get(moving)?.title || 'Untitled'}</span></div>}</DragOverlay>, document.body)}
+    {createPortal(<DragOverlay dropAnimation={null}>{moving && <div className="flow-drag-overlay">{allById.get(moving) && <FileGlyph doc={allById.get(moving)!}/>}<span>{allById.get(moving)?.title || 'Untitled'}</span></div>}</DragOverlay>, document.body)}
     </DndContext>
     {menu && createPortal(<div role="menu" className="filetree-menu private-page-menu" style={{ left: menu.x, top: menu.y }}>
       <div className="private-menu-label"><SuppliedIcon kind="lock" size={13}/><span>Private pages</span></div>
