@@ -43,6 +43,7 @@ jobs:
       - run: node --import tsx scripts/test-architecture.mjs
       - run: node scripts/test-draw-review.mjs
       - run: npm run test:tasks
+      - run: node scripts/test-flow-ai.mjs
       - run: npm run test:planner
       - run: npm run test:sync
       - run: npm run test:titles
