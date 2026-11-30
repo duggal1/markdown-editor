@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, closestCenter, type DragEndEvent, type CollisionDetection } from '@dnd-kit/core';
 import { Icon, SuppliedIcon } from './Icons';
 import type { FlowDocument, Folder, Workspace } from '../lib/store';
 import type { SearchHit } from '../lib/searchIndex';
@@ -26,7 +27,19 @@ type Props = {
   onDeleteDocument: (id: string) => void;
 };
 type Menu = { id: string; kind: 'page' | 'folder'; x: number; y: number };
-const MIME = 'application/x-flow-document-id';
+type Destination = { parentId?: string; folderId?: string };
+const collision: CollisionDetection = args => args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
+function DropRow({ id, destination, className, style, children, disabled = false }: {
+  id: string; destination: Destination; className: string; style?: CSSProperties; children: ReactNode; disabled?: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: 'target:' + id, data: destination, disabled });
+  return <div ref={setNodeRef} className={className + (isOver ? ' is-drop' : '')} style={style}>{children}</div>;
+}
+function DragLabel({ doc, onOpen }: { doc: FlowDocument; onOpen: (id: string) => void }) {
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: doc.id });
+  return <button ref={setNodeRef} type="button" className={'filetree-label' + (isDragging ? ' is-dragging' : '')}
+    onClick={() => onOpen(doc.id)} title={doc.title} {...attributes} {...listeners}>{doc.title || 'Untitled'}</button>;
+}
 
 // Purpose-drawn 16px navigation glyphs, separate from the general icon system.
 function TreeGlyph({ kind, open = false }: { kind: 'file' | 'folder'; open?: boolean }) {
@@ -66,8 +79,8 @@ function WorkspaceTree({
   const lastReveal = useRef<typeof reveal>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [drop, setDrop] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor));
   const byId = useMemo(() => new Map(documents.map(doc => [doc.id, doc])), [documents]);
   const allById = useMemo(() => new Map(allDocuments.map(doc => [doc.id, doc])), [allDocuments]);
   const pinned = useMemo(() => allDocuments.filter(doc => Number.isFinite(doc.pinnedAt) && (doc.pinnedAt ?? 0) > 0 && !doc.plannerKind)
@@ -136,16 +149,21 @@ function WorkspaceTree({
     setMenu(old => old?.id === id ? null : { id, kind, x: Math.max(8, Math.min(rect.left, innerWidth - 208)),
       y: Math.max(8, Math.min(rect.bottom + 4, innerHeight - 220)) });
   }
-  function dragOver(e: DragEvent, id: string) {
-    if (!e.dataTransfer.types.includes(MIME) || moving === id) return;
-    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; setDrop(id);
-  }
-  function dropped(e: DragEvent, parentId?: string, folderId?: string) {
-    const id = e.dataTransfer.getData(MIME);
-    if (!id) return;
-    e.preventDefault(); e.stopPropagation(); setDrop(null); setMoving(null);
+  function dropped(event: DragEndEvent) {
+    setMoving(null);
+    const id = String(event.active.id);
+    const destination = event.over?.data.current as Destination | undefined;
+    if (!destination || destination.parentId === id) return;
+    const { parentId, folderId } = destination;
+    let ancestor = parentId;
+    const seen = new Set([id]);
+    while (ancestor) {
+      if (seen.has(ancestor)) return;
+      seen.add(ancestor);
+      ancestor = allById.get(ancestor)?.parentId;
+    }
     onMovePage(id, parentId, folderId);
-    if (parentId || folderId) expand((parentId || folderId)!);
+    expand(parentId || folderId || ROOT);
   }
   function more(id: string, kind: Menu['kind'], title: string) {
     return <button type="button" className="filetree-more" aria-label={'Actions for ' + title} aria-haspopup="menu"
@@ -177,14 +195,9 @@ function WorkspaceTree({
     const expanded = !closed.has(doc.id);
     return <div className="private-page-group" key={doc.id} role="treeitem" aria-selected={doc.id === activeId} aria-level={depth + 1}
       aria-expanded={children.length ? expanded : undefined}>
-      <div className={'filetree-row private-page-row' + (doc.id === activeId ? ' is-active' : '') + (drop === doc.id ? ' is-drop' : '')}
-        style={{ paddingInlineStart: 5 + Math.min(depth, 12) * 14 }}
-        draggable={editing !== doc.id}
-        onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData(MIME, doc.id); e.dataTransfer.effectAllowed = 'move'; setMoving(doc.id); }}
-        onDragEnd={() => { setDrop(null); setMoving(null); }}
-        onDragOver={e => dragOver(e, doc.id)}
-        onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDrop(old => old === doc.id ? null : old); }}
-        onDrop={e => dropped(e, doc.id)}>
+      <DropRow id={doc.id} destination={{ parentId: doc.id }} disabled={!!doc.asset || moving === doc.id}
+        className={'filetree-row private-page-row' + (doc.id === activeId ? ' is-active' : '')}
+        style={{ paddingInlineStart: 5 + Math.min(depth, 12) * 14 }}>
         <button type="button" className={'private-page-icon' + (children.length && expanded ? ' is-open' : '')}
           aria-label={children.length ? (expanded ? 'Collapse ' : 'Expand ') + doc.title : 'Open ' + doc.title}
           onClick={() => children.length ? toggle(doc.id) : onOpen(doc.id)}>
@@ -192,12 +205,12 @@ function WorkspaceTree({
           {children.length > 0 && <span className="private-chevron"><Icon name="chevron" size={13}/></span>}
         </button>
         {editing === doc.id ? <Rename title={doc.title} onSave={value => { onRenameDocument(doc.id, value); setEditing(null); }}
-          onCancel={() => setEditing(null)}/> : <button type="button" className="filetree-label" onClick={() => onOpen(doc.id)} title={doc.title}>{doc.title || 'Untitled'}</button>}
+          onCancel={() => setEditing(null)}/> : <DragLabel doc={doc} onOpen={onOpen}/>}
         {!doc.asset && <button type="button" className="private-add-child" aria-label={'Add subpage to ' + doc.title}
           onClick={() => { expand(doc.id); onNewDocument(doc.workspaceId, doc.folderId, doc.id); }}><Icon name="plus" size={14}/></button>}
         {pinButton(doc.id, doc.title, !!doc.pinnedAt)}
         {more(doc.id, 'page', doc.title)}
-      </div>
+      </DropRow>
       {expanded && children.length > 0 && <div role="group">{children.map(child => row(child, depth + 1))}</div>}
     </div>;
   }
@@ -209,6 +222,8 @@ function WorkspaceTree({
         <button type="button" title="New page" aria-label="New page" disabled={!defaultWorkspace}
           onClick={onNewPageInSelection}><Icon name="plus" size={16}/></button></div>}
     </div>
+    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={e => setMoving(String(e.active.id))}
+      onDragEnd={dropped} onDragCancel={() => setMoving(null)}>
     <div className="filetree-scroll private-tree" role="tree" aria-label={searching ? 'Search results' : 'Private pages'}>
       {searching ? <>
         {documents.map(doc => <div key={doc.id} role="treeitem" aria-selected={doc.id === activeId} className={'filetree-result' + (doc.id === activeId ? ' is-active' : '')}>
@@ -233,10 +248,9 @@ function WorkspaceTree({
         {tree.topLevelFolders.map(folder => {
           const open = !closed.has(folder.id);
           return <div key={folder.id} className="workspace-sibling-folder" role="treeitem" aria-level={1} aria-expanded={open} aria-selected={selectedFolderId === folder.id}>
-            <div className={'filetree-row private-page-row private-folder-row' + (drop === folder.id ? ' is-drop' : '') + (selectedFolderId === folder.id ? ' is-selected-folder' : '')}
-              style={{ paddingInlineStart: 2 }}
-              onDragOver={e => dragOver(e, folder.id)} onDrop={e => dropped(e, undefined, folder.id)}
-              onDragLeave={() => setDrop(old => old === folder.id ? null : old)}>
+            <DropRow id={folder.id} destination={{ folderId: folder.id }}
+              className={'filetree-row private-page-row private-folder-row' + (selectedFolderId === folder.id ? ' is-selected-folder' : '')}
+              style={{ paddingInlineStart: 2 }}>
               <button type="button" className="workspace-folder-toggle" onClick={() => { onSelectFolder(folder.id); toggle(folder.id); }}
                 aria-label={(open ? 'Collapse ' : 'Expand ') + folder.name}>
                 <span className={'workspace-root-chevron' + (open ? ' is-open' : '')}><Icon name="chevron" size={12}/></span>
@@ -246,14 +260,12 @@ function WorkspaceTree({
                 : <button type="button" className="filetree-label" onClick={() => { onSelectFolder(folder.id); toggle(folder.id); }}>{folder.name}</button>}
               <button type="button" className="private-add-child" aria-label={'Add page to ' + folder.name} onClick={() => { expand(folder.id); onNewDocument(folder.workspaceId, folder.id); }}><Icon name="plus" size={14}/></button>
               {more(folder.id, 'folder', folder.name)}
-            </div>
+            </DropRow>
             {open && <div role="group">{(tree.children.get('folder:' + folder.id) || []).map(doc => row(doc, 1))}</div>}
           </div>;
         })}
         <div className="workspace-root" role="treeitem" aria-level={1} aria-expanded={!closed.has(ROOT)} aria-selected={selectedFolderId === null}>
-          <div className={'filetree-row workspace-root-row' + (drop === ROOT ? ' is-drop' : '') + (selectedFolderId === null ? ' is-selected-folder' : '')}
-            onDragOver={e => dragOver(e, ROOT)} onDrop={e => { dropped(e); expand(ROOT); }}
-            onDragLeave={() => setDrop(old => old === ROOT ? null : old)}>
+          <DropRow id={ROOT} destination={{}} className={'filetree-row workspace-root-row' + (selectedFolderId === null ? ' is-selected-folder' : '')}>
             <button type="button" className="workspace-root-toggle" onClick={() => { onSelectFolder(null); toggle(ROOT); }}
               aria-label={(closed.has(ROOT) ? 'Expand ' : 'Collapse ') + 'workspace'}>
               <span className={'workspace-root-chevron' + (!closed.has(ROOT) ? ' is-open' : '')}><Icon name="chevron" size={12}/></span>
@@ -262,17 +274,18 @@ function WorkspaceTree({
             </button>
             <button type="button" className="private-add-child" aria-label="Add page to workspace" disabled={!defaultWorkspace}
               onClick={() => { expand(ROOT); onNewDocument(defaultWorkspace); }}><Icon name="plus" size={14}/></button>
-          </div>
+          </DropRow>
           {!closed.has(ROOT) && <div className="workspace-root-children" role="group">
         {tree.roots.map(doc => row(doc, 1))}
-        <div className={'private-root-drop' + (drop === 'root' ? ' is-drop' : '')} onDragOver={e => dragOver(e, 'root')} onDrop={e => dropped(e)}
-          onDragLeave={() => setDrop(old => old === 'root' ? null : old)}>
+        <DropRow id="root" destination={{}} className="private-root-drop">
           <button type="button" disabled={!defaultWorkspace} onClick={() => onNewDocument(defaultWorkspace)}><Icon name="plus" size={15}/> Add new</button>
-        </div>
+        </DropRow>
           </div>}
         </div>
       </>}
     </div>
+    {createPortal(<DragOverlay dropAnimation={null}>{moving && <div className="flow-drag-overlay"><TreeGlyph kind="file"/><span>{allById.get(moving)?.title || 'Untitled'}</span></div>}</DragOverlay>, document.body)}
+    </DndContext>
     {menu && createPortal(<div role="menu" className="filetree-menu private-page-menu" style={{ left: menu.x, top: menu.y }}>
       <div className="private-menu-label"><SuppliedIcon kind="lock" size={13}/><span>Private pages</span></div>
       {menu.kind === 'page' && <button type="button" role="menuitem" onClick={() => {

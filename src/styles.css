@@ -2918,8 +2918,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 #share-dialog .share-create { position:static; flex:none; align-self:flex-start; border-radius:999px; margin:0; }
 #share-dialog .flow-dialog-body { isolation:isolate; gap:16px; }
 .flow-architecture { margin:18px 0 24px; min-width:0; max-width:100%; }
-.flow-architecture-stage { overflow-x:auto; padding:16px 4px; text-align:center; }
-.flow-architecture-stage img { display:block; max-width:100%; height:auto; margin:0 auto; border-radius:0; }
+.flow-architecture-stage { overflow-x:auto; padding:20px 8px; text-align:center; min-width:0; overscroll-behavior-x:contain; }
+.flow-architecture-stage img { display:block; width:auto; max-width:100%; height:auto; margin-inline:auto; border-radius:0; }
 .flow-architecture figcaption { color:var(--muted); font-size:12px; line-height:1.5; }
 .flow-architecture details { background:transparent; padding:0; margin:8px 0 0; font-size:12px; }
 .flow-architecture pre { overflow:auto; white-space:pre; font:400 12px/1.6 var(--mono); padding:12px; background:var(--code-bg); border-radius:8px; }
