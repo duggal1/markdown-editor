@@ -244,3 +244,9 @@
 .private-tree .page-pin-button:not(.is-pinned) { opacity:.55; }
 .private-tree .page-pin-button:not(.is-pinned):is(:hover,:focus-visible) { opacity:1; }
 .private-tree .pinned-pages .page-pin-button:not(:hover):not(:focus-visible) { opacity:.65; }
+
+/* Pointer/keyboard drag has a detached overlay; tree rows remain in place. */
+.filetree-label { touch-action:none; }
+.filetree-label.is-dragging { opacity:.35; }
+.flow-drag-overlay { display:flex; align-items:center; gap:8px; max-width:220px; min-height:30px; padding:5px 12px; border-radius:8px; background:var(--surface); color:var(--text); font:450 13px/1.4 'Instrument Sans Variable',sans-serif; pointer-events:none; }
+.flow-drag-overlay span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
