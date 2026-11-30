@@ -23,7 +23,7 @@ import { detectRawCode, isMarkdownFile, languageForFile, normalizeMixedContent }
 import { svgPreviewDocument } from './lib/svgPreview';
 import { locateSvgSource } from './lib/svgPalette';
 import { readTextImport } from './lib/textImport';
-import { formatPlainTextAsMarkdown, shouldAutoFormatPaste, MAX_MANUAL_FORMAT_CHARS } from './lib/autoMarkdown';
+import { formatPlainTextAsMarkdown, shouldAutoFormatPaste, isFragmentedMarkdownCapture, MAX_MANUAL_FORMAT_CHARS } from './lib/autoMarkdown';
 import { formatMarkdownAction } from './lib/autoMarkdownAction';
 import { repairLanguage } from './lib/codeRepair';
 import { repairCodeAction } from './lib/codeRepairAction';
@@ -1284,7 +1284,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         if (decoded !== null) {
           const plainText = !languageForFile(file.name) && !isMarkdownFile(file.name) &&
             (/\.txt$/i.test(file.name) || file.type === 'text/plain');
-          const mixedMarkdown = isMarkdownFile(file.name) && normalizeMixedContent(decoded) !== decoded;
+          const mixedMarkdown = isMarkdownFile(file.name) && (isFragmentedMarkdownCapture(decoded) || normalizeMixedContent(decoded) !== decoded);
           markdown = plainText || mixedMarkdown
             ? await formatMarkdownAction(decoded, { atDocumentStart: true, manual: false }).catch(() => decoded)
             : decoded;
