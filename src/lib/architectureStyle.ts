@@ -52,3 +52,17 @@ export function architectureConnector(x1: number, y1: number, lane: number, x2: 
   return `M ${x1} ${y1} L ${inX} ${y1} Q ${lane} ${y1} ${lane} ${y1+sign*radius}
     L ${lane} ${y2-sign*radius} Q ${lane} ${y2} ${outX} ${y2} L ${x2} ${y2}`;
 }
+
+/** Render close to the native Mermaid font scale. Wide drawings scroll instead
+ * of collapsing to unreadable labels; narrow drawings never stretch to fill. */
+export function diagramDisplaySize(viewBox: string | null): { width: number; height: number } | null {
+  const parts = (viewBox || '').trim().split(/[\s,]+/).map(Number);
+  if (parts.length !== 4 || !parts.every(Number.isFinite) || parts[2] <= 0 || parts[3] <= 0) return null;
+  const [,,w,h] = parts;
+  const scale = Math.min(1.1, 6000 / Math.max(w,h));
+  return { width: Math.max(1, Math.round(w*scale)), height: Math.max(1, Math.round(h*scale)) };
+}
+export function diagramTint(hex: string, tone: ArchitectureTone): string {
+  const bg = tone === 'dark' ? 10 : 250;
+  return '#' + [1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*.12+bg*.88).toString(16).padStart(2,'0')).join('');
+}

@@ -1,4 +1,8 @@
 import { TaskCheck } from './TaskCheck';
+import { parseRepositoryTree, type RepositoryRow } from '../lib/repositoryTree';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import ArchitectureDiagram from './ArchitectureDiagram';
 import { DEFAULT_ACCENT, type AccentTheme } from '../lib/accentTheme';
 import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -25,6 +29,7 @@ const safeMarkdownHtml = {
     'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'linearGradient', 'radialGradient', 'stop', 'text', 'tspan'],
   attributes: {
     ...defaultSchema.attributes,
+    code: [...(defaultSchema.attributes?.code ?? []), ['className', 'math-inline', 'math-display']],
     svg: ['viewBox', 'width', 'height', 'fill', 'stroke', 'strokeWidth', 'xmlns', 'role', 'ariaLabel', 'preserveAspectRatio'],
     g: ['fill', 'stroke', 'strokeWidth', 'transform', 'opacity'],
     path: ['d', 'fill', 'stroke', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin', 'opacity', 'transform', 'fillRule', 'clipRule'],
@@ -288,12 +293,27 @@ function VirtualCodeBlock({ code, rawLanguage }: { code: string; rawLanguage: st
     </pre>
   </div>;
 }
+function RepositoryTreeBlock({ code, rows }: { code: string; rows: RepositoryRow[] }) {
+  const { copied, copy } = useCopy(code);
+  return <div className="code-block flow-repository">
+    <div className="code-header"><span className="code-language"><Icon name="folder" size={15}/>Repository structure</span>
+      <button className="code-copy" type="button" onClick={() => { void copy(); }}><Icon name={copied ? 'check' : 'copy'} size={13}/>{copied ? 'Copied' : 'Copy'}</button></div>
+    <div className="flow-repository-scroll" tabIndex={0} aria-label="Repository tree">
+      {rows.map((row,i) => <div key={i} className={'flow-repository-row' + (row.folder ? ' is-folder' : '')}>
+        <span className="flow-repository-prefix" aria-hidden="true">{row.prefix}</span>
+        {!row.blank && <><Icon name={row.folder ? 'folder' : 'file'} size={15}/><span>{row.name}</span></>}
+      </div>)}
+    </div>
+  </div>;
+}
 function CodeBlock({ code, rawLanguage, line }: { code: string; rawLanguage: string; line?: number }) {
   const theme = useContext(ThemeContext);
   const style = useContext(DiagramContext);
   const accent = useContext(DiagramAccentContext);
   if (rawLanguage.toLowerCase() === 'mermaid') return <ArchitectureDiagram source={code} theme={theme} style={style} accent={accent} />;
   if (isSvgCode(code, rawLanguage)) return <SvgCanvas source={code} line={line} />;
+  const repository = parseRepositoryTree(code, rawLanguage);
+  if (repository) return <RepositoryTreeBlock code={code} rows={repository}/>;
   return <SourceCodeBlock code={code} rawLanguage={rawLanguage} />;
 }
 function SourceCodeBlock({ code, rawLanguage }: { code: string; rawLanguage: string }) {
@@ -434,8 +454,8 @@ function rehypeTaskRows() {
   };
 }
 const MarkdownChunk = memo(function MarkdownChunk({ markdown, lineOffset = 0, sourceLines }: { markdown: string; lineOffset?: number; sourceLines?: readonly number[] }) {
-  return <LineContext.Provider value={lineOffset}><SourceLineMapContext.Provider value={sourceLines}><ReactMarkdown remarkPlugins={[remarkGfm, remarkSvgBlocks]}
-    rehypePlugins={[rehypeRaw, [rehypeSanitize, safeMarkdownHtml], rehypePreviewColors, rehypeTaskRows, rehypeTableBadges]}
+  return <LineContext.Provider value={lineOffset}><SourceLineMapContext.Provider value={sourceLines}><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkSvgBlocks]}
+    rehypePlugins={[rehypeRaw, [rehypeSanitize, safeMarkdownHtml], rehypePreviewColors, rehypeTaskRows, rehypeTableBadges, rehypeKatex]}
     components={components}>{markdown}</ReactMarkdown></SourceLineMapContext.Provider></LineContext.Provider>;
 });
 function VirtualMarkdown({ markdown, scrollRef }: {

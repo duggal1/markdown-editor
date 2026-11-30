@@ -1224,9 +1224,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
    No Tailwind runtime required: this repo uses plain CSS. */
 .markdown-preview {
   --preview-orange:var(--accent-600); /* selected palette, 600 in dark mode */
-  --preview-table-surface:#101010;
-  --preview-table-head:#1a1a1a;
-  --preview-table-stripe:#141414;
+  --preview-table-surface:#0d0d0d;
+  --preview-table-head:#151515;
+  --preview-table-stripe:#101010;
   --preview-table-hover:#080808;
   text-rendering:optimizeLegibility;
 }
@@ -2932,7 +2932,25 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 #share-dialog .flow-dialog-body { isolation:isolate; gap:16px; }
 .flow-architecture { margin:18px 0 24px; min-width:0; max-width:100%; }
 .flow-architecture-stage { overflow-x:auto; padding:20px 8px; text-align:center; min-width:0; overscroll-behavior-x:contain; }
-.flow-architecture-stage img { display:block; width:auto; max-width:100%; height:auto; margin-inline:auto; border-radius:0; }
+.markdown-preview .flow-architecture-stage img { display:block; width:auto; max-width:none; height:auto; margin-inline:auto; border-radius:0; }
+.markdown-preview .flow-architecture-stage.is-fit img { max-width:100%; }
 .flow-architecture figcaption { color:var(--muted); font-size:12px; line-height:1.5; }
 .flow-architecture details { background:transparent; padding:0; margin:8px 0 0; font-size:12px; }
 .flow-architecture pre { overflow:auto; white-space:pre; font:400 12px/1.6 var(--mono); padding:12px; background:var(--code-bg); border-radius:8px; }
+
+/* Diagrams retain native typography: wide graphs scroll locally, tall graphs
+   never enlarge to consume the available column. */
+.flow-architecture-stage { max-width:100%; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+.flow-architecture-footer { position:relative; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.flow-architecture-footer details { flex:1; min-width:0; }
+.flow-diagram-fit { flex:none; border:0; box-shadow:none; padding:5px 9px; border-radius:7px; color:var(--muted); background:transparent; font:inherit; font-size:12px; cursor:pointer; }
+.flow-diagram-fit:hover { color:var(--strong); background:var(--hover); }
+.flow-repository { background:var(--preview-table-surface); border-radius:12px; box-shadow:none; border:0; }
+.flow-repository-scroll { overflow-x:auto; padding:10px 16px 16px; }
+.flow-repository-row { display:flex; align-items:center; gap:7px; min-width:max-content; min-height:24px; font-size:13px; line-height:1.5; color:var(--text); white-space:pre; }
+.flow-repository-prefix { font-family:var(--mono); color:var(--muted); opacity:.65; white-space:pre; }
+.flow-repository-row .phosphor-icon { color:var(--muted); flex:none; }
+.flow-repository-row.is-folder { color:var(--strong); font-weight:500; }
+.flow-repository-row.is-folder .phosphor-icon { color:var(--flow-accent); }
+.markdown-preview .katex-display { overflow-x:auto; overflow-y:hidden; padding:6px 0; }
+.markdown-preview .katex { font-size:1.06em; }
