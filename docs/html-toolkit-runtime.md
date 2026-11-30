@@ -1,6 +1,6 @@
 # HTML Toolkit runtime
 
-- The toolkit is disabled unless the new preference is explicitly enabled. Previous automatic defaults are not treated as consent. The existing keyboard shortcut remains an intentional, session-only reveal.
+- The toolkit is disabled unless the new preference is explicitly enabled. Previous automatic defaults are not treated as consent. The existing keyboard shortcut can temporarily show or hide the toolkit only after settings explicitly enable it.
 - Titles are inferred from the HTML title element in the first 12,000 characters; the stored file identifier and hosting API are unchanged. Manually renamed pages keep their sidebar titles.
 - The default rendering path never wraps requestAnimationFrame or runs the FPS sampler. The opt-in cap admits every callback on the same accepted display frame. Diagnostics are measured only while the expanded toolkit is visible; the figure is display callback cadence, not GPU render throughput.
 - Full-page and editor previews delegate fullscreen, autoplay, picture-in-picture and gamepad where the browser permits. They retain opaque-origin sandboxing, preserve native graphics APIs, and allow blob/data fetches for compatible assets and workers. No pixel readback or forced canvas format is used. Existing opt-in appearance inversion can change HDR presentation.

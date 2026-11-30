@@ -225,7 +225,7 @@ export default function HtmlPlayPage() {
       iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-popstate', path: route }, '*');
     };
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'h') {
+      if (readPrefs().htmlToolkitEnabled === true && (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         setControlsVisible(current => !current);
       }
@@ -282,7 +282,7 @@ export default function HtmlPlayPage() {
   }
   function moveDrag(event: PointerEvent<HTMLButtonElement>) {
     if (!dragging.current) return;
-    const max = Math.max(8, window.innerWidth - (expanded ? 264 : LOCAL ? 205 : 170) - 8);
+    const max = Math.max(8, window.innerWidth - (expanded ? 264 : LOCAL ? 230 : 198) - 8);
     setLeft(Math.max(8, Math.min(max, dragging.current.left + event.clientX - dragging.current.x)));
   }
   function stopDrag() { dragging.current = null; }
@@ -299,7 +299,9 @@ export default function HtmlPlayPage() {
       }
       setLocalDocument(latest);
       setSource(latest.markdown);
-      setTitle(inferHtmlTitle(latest.markdown) || latest.title || 'HTML preview');
+      const label = inferHtmlTitle(latest.markdown) || latest.title || 'HTML preview';
+      setTitle(label);
+      document.title = label + ' · Flow';
       setShareDocument(latest);
     } catch (cause) {
       setShareError(cause instanceof Error ? cause.message : 'Could not open sharing.');
@@ -406,7 +408,7 @@ export default function HtmlPlayPage() {
           {tablet && <RuntimeSelect label="Orientation" value={orientation} options={TABLET_OPTIONS} onChange={setOrientation} />}
           {device === 'desktop' && <RuntimeSelect label="Resolution" value={resolution}
             options={DESKTOP_OPTIONS} onChange={setResolution} />}
-          <div className="html-runtime-field"><span>Display refresh</span><span>{observedFps === null ? 'Measuring…' : observedFps + ' FPS'}</span></div>
+          <div className="html-runtime-diagnostics"><span>Display refresh</span><span>{observedFps === null ? 'Measuring…' : observedFps + ' FPS'}</span></div>
           <RuntimeSelect label="Frame rate" value={fpsLimit} options={FPS_OPTIONS}
             onChange={setFpsLimit} />
           <div className="html-play-panel-actions">

@@ -214,10 +214,11 @@ const MEDIA_CONTROLS = '<script>' + String.raw`
     full:'<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
     exit:'<path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>'
   };
-  function icon(button,name,label){button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>';button.setAttribute('aria-label',label);button.title=label;}
+  function icon(button,name,label){if(button.dataset.icon===name&&button.getAttribute('aria-label')===label)return;button.dataset.icon=name;button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>';button.setAttribute('aria-label',label);button.title=label;}
   function stamp(value){if(!Number.isFinite(value))return '–:––';var s=Math.max(0,Math.floor(value));return (s>=3600?Math.floor(s/3600)+':':'')+String(Math.floor(s/60)%60).padStart(s>=3600?2:1,'0')+':'+String(s%60).padStart(2,'0');}
   function enhance(media){
-    if(!media.controls||players.has(media)||!media.parentNode)return;
+    if(!media.controls||!media.parentNode)return;
+    if(players.has(media)){media.controls=false;return;}
     var host=document.createElement('flow-media-controls');
     var root=host.attachShadow({mode:'open'});
     var style=document.createElement('style');style.textContent=css;root.append(style);
