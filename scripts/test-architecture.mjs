@@ -38,3 +38,23 @@ console.log('Accent distribution, deterministic rounded geometry and curved conn
 
 assert.notEqual(sketchOutline(0,0,120,50), sketchOutline(0,0,120,50,1));
 assert.equal(sketchOutline(0,0,120,50,1), sketchOutline(0,0,120,50,1));
+
+import {diagramDisplaySize, diagramTint} from '../src/lib/architectureStyle.ts';
+import {parseRepositoryTree} from '../src/lib/repositoryTree.ts';
+assert.deepEqual(diagramDisplaySize('0 0 300 1600'), {width:330,height:1760});
+assert.deepEqual(diagramDisplaySize('0 0 1600 300'), {width:1760,height:330});
+assert.deepEqual(diagramDisplaySize('-10 -10 100 100'), {width:110,height:110});
+assert.equal(diagramDisplaySize('0 0 0 200'),null);
+assert.equal(diagramDisplaySize('bogus'),null);
+assert.equal(diagramDisplaySize('0 0 12000 200').width,6000);
+assert.equal(diagramTint('#2563eb','dark'),'#0d1525');
+assert.notEqual(diagramTint('#2563eb','dark'),diagramTint('#9333ea','dark'));
+const repoTree = parseRepositoryTree('luna/\n├── apps/\n│   ├── browser/\n│   └── main.ts\n│\n└── README.md','text');
+assert.equal(repoTree.length,6);
+assert.equal(repoTree[2].folder,true);
+assert.equal(repoTree[3].name,'main.ts');
+assert.equal(repoTree[4].blank,true);
+assert.equal(parseRepositoryTree('luna/\n├── apps/\n└── main.ts','typescript'),null);
+assert.equal(parseRepositoryTree('a\nb\nc','text'),null);
+assert.equal(parseRepositoryTree('luna/\n├── apps/\n└── main.ts\nordinary text','text'),null);
+console.log('Native diagram dimensions, tint, and source-backed repository tree tests passed.');
