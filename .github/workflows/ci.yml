@@ -28,6 +28,7 @@ jobs:
       - run: npm run test:code-repair
       - run: npm run test:icons
       - run: npm run test:workspace-ui
+      - run: node --import tsx scripts/test-page-mode.mjs
       - run: npm run test:cloud
       - run: npm run test:postgres
         env:

@@ -30,6 +30,7 @@ import { repairLanguage } from './lib/codeRepair';
 import { repairCodeAction } from './lib/codeRepairAction';
 import { inferTitle, isUntitledTitle } from './lib/title';
 import { editorPosition, previewPosition, restoreEditorPosition } from './lib/scrollPosition';
+import { readPageMode, rememberPageMode } from './lib/pageMode';
 import { cancelNavigation } from './lib/scrollMotion';
 import PageOutline from './components/PageOutline';
 import BootShell from './components/BootShell';
@@ -316,7 +317,8 @@ export default function App() {
       const first = normalized;
       const chosenWorkspace = data.workspaces.find(ws => ws.id === prefs.activeWorkspaceId) ||
         data.workspaces.find(ws => ws.id === first.workspaceId) || data.workspaces[0];
-      const restoredMode = prefs.mode === 'preview' || prefs.mode === 'split' ? prefs.mode : 'write';
+      const restoredMode = readPageMode(first.id, prefs.mode === 'preview' || prefs.mode === 'split' ? prefs.mode : 'write');
+      rememberPageMode(first.id, restoredMode);
       setDocs(restored);
       setWorkspaces(data.workspaces);
       setFolders(data.folders);
@@ -673,6 +675,7 @@ export default function App() {
     }
     const previous = activeIdRef.current;
     if (previous && previous !== id) {
+      rememberPageMode(previous, modeRef.current);
       flush(previous);
       setRecentIds(ids => finishVisit(ids, previous, id, live.current.has(previous)));
     }
@@ -697,7 +700,12 @@ export default function App() {
       return current.map(item => live.current.get(item.id) || item);
     });
     setPreviewText(doc.markdown);
-    if (doc.plannerKind && modeRef.current === 'preview') { modeRef.current = 'write'; setMode('write'); }
+    const nextMode = previous === id ? modeRef.current : readPageMode(id);
+    const visibleMode = doc.plannerKind && nextMode === 'preview' ? 'write' : nextMode;
+    modeRef.current = visibleMode;
+    setClosingPreview(false);
+    setMode(visibleMode);
+    rememberPageMode(id, visibleMode);
     setSaveState('idle');
     if (window.innerWidth < 800) setSidebarOpen(false);
   }, [flush, cancelHeadingMotion, scheduleSave]);
@@ -1596,6 +1604,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
   }
   function changeMode(next: Mode) {
     const previous = modeRef.current;
+    rememberPageMode(activeIdRef.current, next);
     if (previous === next) return;
     cancelHeadingMotion();
     const view = editorRef.current;
