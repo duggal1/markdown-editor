@@ -20,17 +20,26 @@ export function architectureColors(count: number, accent: AccentTheme = DEFAULT_
   });
 }
 
-export function sketchOutline(x: number, y: number, w: number, h: number): string {
-  const r = Math.min(12, w / 4, h / 4);
-  const bend = Math.min(.85, r / 6);
-  return `M ${x+r} ${y} Q ${x+w*.5} ${y-bend} ${x+w-r} ${y}
-    Q ${x+w} ${y} ${x+w} ${y+r}
-    Q ${x+w+bend} ${y+h*.5} ${x+w} ${y+h-r}
-    Q ${x+w} ${y+h} ${x+w-r} ${y+h}
-    Q ${x+w*.5} ${y+h+bend} ${x+r} ${y+h}
-    Q ${x} ${y+h} ${x} ${y+h-r}
-    Q ${x-bend} ${y+h*.5} ${x} ${y+r}
-    Q ${x} ${y} ${x+r} ${y} Z`;
+/** Stable hand-drawn geometry, with asymmetric corners and long pencil strokes. */
+export function sketchOutline(x: number, y: number, w: number, h: number, pass = 0): string {
+  const r = Math.min(15, w / 5, h / 4);
+  const j = Math.min(3.8, r / 2);
+  const p = pass ? -1 : 1;
+  return `M ${x+r} ${y+p*j*.35}
+    Q ${x+w*.24} ${y-p*j} ${x+w*.51} ${y+p*j*.42}
+    Q ${x+w*.77} ${y+p*j*.9} ${x+w-r} ${y-p*j*.22}
+    Q ${x+w+p*j} ${y+p*j*.3} ${x+w-p*j*.35} ${y+r}
+    Q ${x+w-p*j*.85} ${y+h*.51} ${x+w+p*j*.4} ${y+h-r}
+    Q ${x+w+p*j*.2} ${y+h+p*j} ${x+w-r} ${y+h-p*j*.2}
+    Q ${x+w*.75} ${y+h-p*j} ${x+w*.47} ${y+h+p*j*.55}
+    Q ${x+w*.21} ${y+h+p*j*.85} ${x+r} ${y+h-p*j*.3}
+    Q ${x-p*j} ${y+h+p*j*.3} ${x+p*j*.25} ${y+h-r}
+    Q ${x+p*j*.85} ${y+h*.5} ${x-p*j*.4} ${y+r}
+    Q ${x-p*j*.2} ${y-p*j*.7} ${x+r} ${y+p*j*.35} Z`;
+}
+
+export function architectureInk(tone: ArchitectureTone): string {
+  return tone === 'dark' ? '#f5f5f5' : '#262626';
 }
 
 /** Smooth side routing retains explicit source/target endpoints. */
