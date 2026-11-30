@@ -104,6 +104,118 @@ function structureProse(value: string, transcript = false): string {
   return paragraphs.join('\n\n');
 }
 
+
+/** A copied web page has different boundaries from authored prose. Only opt in
+ * when multiple independent extraction artifacts and a fragmented layout agree. */
+export function isFragmentedMarkdownCapture(source: string): boolean {
+  if (source.length < 400 || source.length > MAX_CHARS) return false;
+  const lines = source.split(/\r\n|\r|\n/);
+  const content = lines.filter(line => line.trim());
+  if (content.length < 18) return false;
+  const chrome = /^(?:#{1,6}\s+|[-*+]\s+)?(?:skip to (?:main )?content|cookie settings|consent preferences|sign in|log in|login|copy prompt|copied|read the case study|start free(?: trial)?|request a demo|talk to sales|(?:.+ )?logo(?:, go to homepage)?|privacy policy|terms of service)$/i;
+  const signals = content.filter(line => chrome.test(line.trim())).length;
+  const fragments = content.filter(line => line.trim().length <= 65).length;
+  return signals >= 4 && fragments / content.length >= 0.35;
+}
+
+type CaptureBlock = { kind: 'heading' | 'list' | 'literal' | 'text'; text: string };
+const captureChrome = /^(?:#{1,6}\s+)?(?:skip to (?:main )?content|copy prompt|copied)$/i;
+const captureLabel = /^(?:[A-Z]{1,4}|\d+(?:[.,]\d+)?(?:%|x|ms|s)?|[↗→›·⌘]|(?:.+ )?logo(?:, go to homepage)?|https?:\/\/\S+|(?:[\w-]+\.)+[a-z]{2,}(?:\/\S*)?)$/i;
+const captureControl = /^(?:start|sign|log|book|read|see|watch|copy|request|explore|learn|view|get|try|talk|connect|install|register)\b/i;
+const captureNav = /^(?:product|products|resources|company|solutions|industries|pricing|legal|social|customers|features|learn|developers|connect|about|support|integrations|compare|blog|careers|docs|documentation)$/i;
+
+function captureHeading(value: string, after: string): boolean {
+  if (!value || value.length > 105 || value.split(/\s+/).length > 15 ||
+      captureLabel.test(value) || captureControl.test(value) || captureNav.test(value) ||
+      /[.!?,;:]$|[<>{}=\x60|]/.test(value) || /^(?:[-+*]|\d+[.)])\s/.test(value)) return false;
+  if (!/^[A-Z]/.test(value) || /^(?:i|we|you|it|this|that|they|there|our|your)\b/i.test(value)) return false;
+  return after.length >= 50 && after.split(/\s+/).length >= 8 &&
+    /[.!?]["')\]]?$/.test(after) && !/^(?:#|[-+*]\s|\d+[.)]\s|>|[|]|[~\x60]{3})/.test(after);
+}
+
+/** Recover DOM text boundaries without rewriting claims, executing copied
+ * commands, guessing missing words, or touching fenced snippets and tables. */
+function formatFragmentedCapture(source: string): string {
+  const lines = source.split(/\r\n|\r|\n/);
+  const blocks: CaptureBlock[] = [];
+  const add = (kind: CaptureBlock['kind'], text: string) => blocks.push({ kind, text });
+  const next: string[] = new Array(lines.length);
+  let following = '';
+  for (let i = lines.length - 1; i >= 0; i--) {
+    next[i] = following;
+    const value = lines[i].trim();
+    if (value && !captureChrome.test(value)) following = value;
+  }
+  let fragments: string[] = [];
+  const flush = () => {
+    // Retain every substantive fragment. Adjacent DOM labels form compact lists,
+    // not one CommonMark paragraph whose whitespace collapses into a wall of text.
+    if (fragments.length >= 2) for (const fragment of fragments) add('list', '- ' + fragment);
+    else if (fragments.length) add('text', fragments[0]);
+    fragments = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i], value = raw.trim();
+    if (!value || captureChrome.test(value)) continue;
+    const fence = fenceMarker.exec(raw);
+    if (fence) {
+      flush();
+      const start = i, char = fence[1][0], width = fence[1].length;
+      while (i + 1 < lines.length) {
+        i++;
+        const close = fenceMarker.exec(lines[i]);
+        if (close && close[1][0] === char && close[1].length >= width && !close[2].trim()) break;
+      }
+      add('literal', lines.slice(start, i + 1).join('\n'));
+      continue;
+    }
+    // Keep contiguous table rows, quotes, indented code, and authored list
+    // continuations intact. Preserve meaningful trailing hard-break spaces.
+    if (/^(?: {0,3}(?:[|>]|<|\[[^\]]+\]:)| {4}|\t)/.test(raw)) {
+      flush();
+      const start = i;
+      while (i + 1 < lines.length && /^(?: {0,3}(?:[|>])| {4}|\t)/.test(lines[i + 1])) i++;
+      add('literal', lines.slice(start, i + 1).join('\n'));
+      continue;
+    }
+    if (listMarker.test(raw)) {
+      flush();
+      const start = i;
+      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) i++;
+      add('list', lines.slice(start, i + 1).join('\n'));
+      continue;
+    }
+    const existing = /^ {0,3}(#{1,6})\s+(.+)$/.exec(raw);
+    const label = existing ? existing[2].trim() : value;
+    // Copied documents sometimes already contain spurious headings for a
+    // duration, icon label or a logo. Do not let those dominate the outline.
+    if (existing && !/^\d+(?:[.,]\d+)?(?:%|x|ms|s)?$/i.test(label)) {
+      flush(); add('heading', raw); continue;
+    }
+    if (!existing && captureHeading(label, next[i])) {
+      flush(); add('heading', '### ' + label); continue;
+    }
+    if (/^(?:[•●▪◦‣]| \(-\))\s*\S/.test(value)) {
+      flush(); add('list', '- ' + value.replace(/^(?:[•●▪◦‣]|\(-\))\s*/, '')); continue;
+    }
+    if (label.length <= 85 && !/[.!?]["')\]]?$/.test(label) &&
+        !/\s{2}$/.test(raw) && !inlineMarkup.test(label)) {
+      fragments.push(label); continue;
+    }
+    flush();
+    add('text', raw);
+  }
+  flush();
+  const result: string[] = [];
+  let previous: CaptureBlock | undefined;
+  for (const block of blocks) {
+    if (previous && !(previous.kind === 'list' && block.kind === 'list')) result.push('');
+    result.push(block.text);
+    previous = block;
+  }
+  return result.join('\n');
+}
+
 export function shouldAutoFormatPaste(value: string): boolean {
   return value.length <= MAX_CHARS && (value.includes('\n') || value.length >= 80) &&
     !!value.trim() && !detectRawCode(value);
@@ -116,6 +228,7 @@ export function formatPlainTextAsMarkdown(source: string, options: MarkdownForma
   if (/^\s*---\s*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)\s*(?:\r?\n|$)/.test(source) ||
       /(?:^|\n)\s*<(?:[a-z][\w:-]*(?:\s|>|\/)|!--|\?xml)/i.test(source)) return source;
   const normalized = normalizeMixedContent(source);
+  if (isFragmentedMarkdownCapture(source)) return formatFragmentedCapture(normalized);
   const recovered = normalized !== source;
   const lines = normalized.split(/\r\n|\r|\n/);
   const blocks: Block[] = [];
@@ -241,7 +354,7 @@ export function formatPlainTextAsMarkdown(source: string, options: MarkdownForma
     if (b.kind === 'blank') { pending.push(b); continue; }
     const generatedPair = previous?.kind === 'list' && b.kind === 'list' && previous.generated && b.generated;
     if (!generatedPair) {
-      if (pending.length) { for (const p of pending) result.push(p.text); }
+      if (pending.length && previous) { result.push(''); }
       else if (previous && (
         ((b.kind === 'heading' || previous.kind === 'heading') && (b.generated || previous.generated || options.manual)) ||
         ((b.kind === 'list' || previous.kind === 'list') && (b.generated || previous.generated)) ||
@@ -252,7 +365,7 @@ export function formatPlainTextAsMarkdown(source: string, options: MarkdownForma
     pending = [];
     result.push(b.text); previous = b;
   }
-  for (const p of pending) result.push(p.text);
+  if (pending.length && previous) result.push('');
   const formatted = result.join('\n');
   return formatted === lines.join('\n') && !recovered ? source : formatted;
 }

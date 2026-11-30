@@ -266,3 +266,37 @@ const ordinary = '# Docs\n\nUse db.batch() to run statements.\n\n- const example
 assert.equal(repairMixedCode(ordinary).markdown,ordinary);
 assert.equal(repairMixedCode('# Prose\n\nconst text is a reserved word in this explanation.').markdown,'# Prose\n\nconst text is a reserved word in this explanation.');
 }
+
+
+// Web text extraction regression: navigation, fragmented DOM labels, excessive
+// blank runs, sentence-case feature headings and embedded code coexist.
+{
+  const fence = '\x60\x60\x60';
+  const capture = [
+    '# Skip to main content', '', 'Product', 'Industries', '', '', '', '',
+    'Pricing', 'Resources', 'Sign in', 'Start free', '', 'Infrastructure powering',
+    'your revenue factory', 'Pancake connects your revenue data and adds live market signals.',
+    '', '', '', 'Trusted by 390+ companies', 'Kong', 'Hyperspell', 'AgentMail', '',
+    'Visitor identification', '', 'See which companies visit your website and which pages they read.',
+    '', '', 'New hire detection', '', 'Get a Slack alert when a decision-maker joins a company in your ICP.',
+    '', 'Readiness scoring', '', 'Every account gets a score that rises with fresh signals and fades as they age.',
+    '', 'CRM enrichment', '', 'Fill in the missing fields on your CRM accounts and contacts, and keep them filled in.',
+    '', 'TAM building', '', 'List every company in your market and keep the list ready to score and route.',
+    '', fence + 'javascript', 'const x = 1;', '', '', 'console.log(x);', fence,
+    '', 'Read the case study', 'Talk to sales', 'Privacy policy', 'Terms of service', 'Copy prompt', 'Copied',
+  ].join('\n');
+  const output = format(capture);
+  assert.ok(module.exports.isFragmentedMarkdownCapture(capture));
+  assert.doesNotMatch(output, /Skip to main content|^Copied$/m);
+  assert.match(output, /^### Visitor identification$/m);
+  assert.match(output, /^### New hire detection$/m);
+  assert.match(output, /^### Readiness scoring$/m);
+  assert.match(output, /^### CRM enrichment$/m);
+  assert.match(output, /^### TAM building$/m);
+  assert.match(output, /- Product\n- Industries/);
+  assert.match(output, /- Kong\n- Hyperspell\n- AgentMail/);
+  assert.ok(output.includes(fence + 'javascript\nconst x = 1;\n\n\nconsole.log(x);\n' + fence));
+  assert.doesNotMatch(output.replace(/\x60{3}[\s\S]*?\x60{3}/g, ''), /\n{3,}/);
+  assert.equal(format(output), output, 'Recovered web capture must be idempotent');
+  assert.equal(format('# Notes\n\n\n\nA paragraph.\n\n\n\nAnother paragraph.'), '# Notes\n\nA paragraph.\n\nAnother paragraph.');
+}
