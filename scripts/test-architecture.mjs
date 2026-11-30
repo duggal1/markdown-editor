@@ -35,3 +35,6 @@ assert.match(sketchOutline(0,0,120,50),/Q/);
 assert.doesNotMatch(sketchOutline(0,0,120,50),/NaN|Infinity/);
 assert.match(architectureConnector(30,20,10,50,100),/^M 30 20[\s\S]*L 50 100$/);
 console.log('Accent distribution, deterministic rounded geometry and curved connector endpoints passed.');
+
+assert.notEqual(sketchOutline(0,0,120,50), sketchOutline(0,0,120,50,1));
+assert.equal(sketchOutline(0,0,120,50,1), sketchOutline(0,0,120,50,1));
