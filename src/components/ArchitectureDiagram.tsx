@@ -1,9 +1,10 @@
 import { memo, useEffect, useState } from 'react';
 import type { AccentTheme } from '../lib/accentTheme';
-import { ARCHITECTURE_INKS, architectureColors, architectureInk, sketchOutline } from '../lib/architectureStyle';
+import { ARCHITECTURE_INKS, architectureColors, architectureInk, sketchOutline, diagramDisplaySize, diagramTint } from '../lib/architectureStyle';
 
 type DiagramStyle = 'sketch' | 'clean';
 type Tone = 'light' | 'dark';
+type RenderedDiagram = { url: string; width?: number; height?: number };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Layout and semantics come from Mermaid; Flow owns the vector finish.
@@ -88,44 +89,101 @@ function finishFlowchart(svg: string, accent: AccentTheme, style: DiagramStyle, 
   });
   return new XMLSerializer().serializeToString(root);
 }
+
+// Apply a consistent surface to every Mermaid family without replacing
+// relationship geometry, labels, markers, cardinality or authored layout.
+function finishDiagramSurface(svg: string, accent: AccentTheme, style: DiagramStyle, tone: Tone) {
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.localName !== 'svg') return {svg, size: null};
+  const primary = ARCHITECTURE_INKS[accent], surface = tone === 'dark' ? '#0a0a0a' : '#f5f5f5';
+  const tinted = diagramTint(primary, tone), ink = architectureInk(tone);
+  const size = diagramDisplaySize(root.getAttribute('viewBox'));
+  if (size) {
+    root.setAttribute('width', String(size.width)); root.setAttribute('height', String(size.height));
+    root.style.removeProperty('max-width'); root.style.removeProperty('width'); root.style.removeProperty('height');
+  }
+  const paint = (el: SVGElement, key: string, value: string) => el.style.setProperty(key, value, 'important');
+  root.querySelectorAll<SVGElement>('g.cluster > rect, g.cluster > path, rect.cluster, rect.stateGroup, .statediagram-cluster > rect').forEach(el => {
+    paint(el,'fill',surface); paint(el,'fill-opacity','1'); paint(el,'stroke','none'); paint(el,'filter','none');
+    if (el.localName === 'rect') { el.setAttribute('rx','14'); el.setAttribute('ry','14'); paint(el,'rx','14px'); paint(el,'ry','14px'); }
+  });
+  root.querySelectorAll<SVGElement>('rect.actor, g.actor > rect, rect.actor-top, rect.actor-bottom, rect.labelBox, rect.activation0, rect.activation1, rect.activation2').forEach(el => {
+    paint(el,'fill',tinted); paint(el,'stroke',primary); paint(el,'stroke-width','1.2px');
+    if (!/activation/.test(el.getAttribute('class') || '')) {
+      el.setAttribute('rx','8'); el.setAttribute('ry','8'); paint(el,'rx','8px'); paint(el,'ry','8px');
+    }
+  });
+  root.querySelectorAll<SVGElement>('.actor-line, .messageLine0, .messageLine1, .relationshipLine, .transition, .relation, .loopLine').forEach(el => {
+    paint(el,'stroke',ink); paint(el,'stroke-linecap','round');
+  });
+  // ER/class shapes are authored by Mermaid (including their internal
+  // compartments). Round outer rectangles only, not the internal grid.
+  root.querySelectorAll<SVGElement>('rect.entityBox, rect.classBox, g.classGroup > rect, g.entity > rect, rect.basic').forEach(el => {
+    el.setAttribute('rx','8'); el.setAttribute('ry','8'); paint(el,'rx','8px'); paint(el,'ry','8px');
+    paint(el,'fill',tinted); paint(el,'stroke',primary);
+    if (style === 'sketch') paint(el,'stroke-linejoin','round');
+  });
+  root.querySelectorAll<SVGElement>('rect.section, rect.section0, rect.section1, rect.section2, rect.section3').forEach(el => {
+    el.setAttribute('rx','8'); el.setAttribute('ry','8'); paint(el,'stroke','none');
+  });
+  return {svg: new XMLSerializer().serializeToString(root), size};
+}
+
 let nextId = 0;
 // Mermaid uses shared configuration. Serialize rendering across virtualized
 // blocks so a theme change never leaks into a different diagram.
 let renderQueue: Promise<unknown> = Promise.resolve();
-const cache = new Map<string, string>();
+const cache = new Map<string, RenderedDiagram>();
 
-function renderDiagram(source: string, theme: Tone, style: DiagramStyle, accent: AccentTheme, current: () => boolean): Promise<string> {
+function renderDiagram(source: string, theme: Tone, style: DiagramStyle, accent: AccentTheme, current: () => boolean): Promise<RenderedDiagram | null> {
   const key = JSON.stringify([source, theme, style, accent]);
   const cached = cache.get(key);
   if (cached) return Promise.resolve(cached);
   const job = renderQueue.then(async () => {
-    if (!current()) return '';
+    if (!current()) return null;
     const existing = cache.get(key);
     if (existing) return existing;
     if (source.length > 50_000) throw new Error('Diagram exceeds the preview limit.');
     const { default: mermaid } = await import('mermaid');
-    if (!current()) return '';
+    if (!current()) return null;
     const ink = theme === 'dark' ? '#f4f4f5' : '#18181b';
-    const surface = theme === 'dark' ? '#141414' : '#fafafa';
+    const surface = theme === 'dark' ? '#0a0a0a' : '#fafafa';
     const flowchart = /^\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)\s/i.test(source);
     const primary = ARCHITECTURE_INKS[accent];
+    const tinted = diagramTint(primary, theme);
+    const sequence = /^\s*(?:%%[^\n]*\n\s*)*sequenceDiagram\b/i.test(source);
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', maxTextSize: 50_000, maxEdges: 300,
-      theme: 'base', look: !flowchart && style === 'sketch' ? 'handDrawn' : 'classic', handDrawnSeed: 42,
+      theme: 'base', look: !flowchart && !sequence && style === 'sketch' ? 'handDrawn' : 'classic', handDrawnSeed: 42,
       fontFamily: 'Instrument Sans Variable, system-ui, sans-serif',
-      themeVariables: { darkMode: theme === 'dark', background: surface, primaryColor: surface,
+      themeVariables: { darkMode: theme === 'dark', background: surface, primaryColor: tinted,
         primaryTextColor: ink, primaryBorderColor: primary, lineColor: architectureInk(theme),
-        secondaryColor: surface, tertiaryColor: surface, textColor: ink, edgeLabelBackground: surface, fontSize: '14px' },
-      flowchart: { htmlLabels: false, curve: 'basis', nodeSpacing: 38, rankSpacing: 50, padding: 14 },
+        secondaryColor: tinted, tertiaryColor: surface, textColor: ink, edgeLabelBackground: surface, fontSize: '14px',
+        clusterBkg: surface, clusterBorder: surface, actorBkg: tinted, actorBorder: primary, actorTextColor: ink,
+        actorLineColor: architectureInk(theme), signalColor: architectureInk(theme), signalTextColor: ink,
+        labelBoxBkgColor: tinted, labelBoxBorderColor: primary, labelTextColor: ink, loopTextColor: ink,
+        activationBkgColor: tinted, activationBorderColor: primary, noteBkgColor: surface, noteBorderColor: primary,
+        noteTextColor: ink, sequenceNumberColor: surface, mainBkg: tinted, classText: ink,
+        sectionBkgColor: surface, altSectionBkgColor: theme === 'dark' ? '#101010' : '#f1f1f1',
+        sectionBkgColor2: surface, taskBkgColor: tinted, taskBorderColor: primary, taskTextColor: ink },
+      flowchart: { htmlLabels: false, curve: 'basis', nodeSpacing: 42, rankSpacing: 58, padding: 16, useMaxWidth: false },
+      sequence: { useMaxWidth: false, actorMargin: 48, diagramMarginX: 16, diagramMarginY: 18, messageMargin: 38 },
+      er: { useMaxWidth: false },
+      class: { useMaxWidth: false },
+      state: { useMaxWidth: false },
+      gantt: { useMaxWidth: false, barHeight: 24, barGap: 8, fontSize: 13, sectionFontSize: 13 },
     });
     const id = 'flow-architecture-' + ++nextId;
     try {
       const { svg } = await mermaid.render(id, source);
       // An image document cannot execute the diagram's scripts or click handlers.
-      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(flowchart ? finishFlowchart(svg, accent, style, theme) : svg);
-      cache.set(key, url);
+      const finished = finishDiagramSurface(flowchart ? finishFlowchart(svg, accent, style, theme) : svg, accent, style, theme);
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(finished.svg);
+      const rendered = { url, ...finished.size };
+      cache.set(key, rendered);
       while (cache.size > 24) cache.delete(cache.keys().next().value!);
-      return url;
+      return rendered;
     } finally {
       // Mermaid can leave a temporary container behind when parsing fails.
       document.getElementById('d' + id)?.remove();
@@ -137,21 +195,23 @@ function renderDiagram(source: string, theme: Tone, style: DiagramStyle, accent:
 }
 
 export default memo(function ArchitectureDiagram({ source, theme, style, accent }: { source: string; theme: Tone; style: DiagramStyle; accent: AccentTheme }) {
-  const [result, setResult] = useState<{ key: string; url?: string; failed?: boolean } | null>(null);
+  const [result, setResult] = useState<({ key: string; failed?: boolean } & Partial<RenderedDiagram>) | null>(null);
+  const [fit, setFit] = useState(false);
   const key = JSON.stringify([source, theme, style, accent]);
   useEffect(() => {
     let active = true;
-    renderDiagram(source, theme, style, accent, () => active).then(url => {
-      if (active && url) setResult({ key, url });
+    renderDiagram(source, theme, style, accent, () => active).then(rendered => {
+      if (active && rendered) setResult({ key, ...rendered });
     }, () => { if (active) setResult({ key, failed: true }); });
     return () => { active = false; };
   }, [source, theme, style, accent, key]);
   const visible = result?.key === key ? result : null;
   return <figure className="flow-architecture">
-    <div className="flow-architecture-stage">
-      {visible?.url ? <img src={visible.url} alt="Architecture diagram; expand Mermaid source for text." draggable={false} />
+    <div className={'flow-architecture-stage' + (fit ? ' is-fit' : '')} tabIndex={0} aria-label="Scrollable architecture diagram">
+      {visible?.url ? <img src={visible.url} width={visible.width} height={visible.height} alt="Architecture diagram; expand Mermaid source for text." draggable={false} />
         : <figcaption role="status">{visible?.failed ? 'Unable to render this diagram.' : 'Rendering diagram…'}</figcaption>}
     </div>
-    <details open={visible?.failed || undefined}><summary>Mermaid source</summary><pre>{source}</pre></details>
+    <div className="flow-architecture-footer"><details open={visible?.failed || undefined}><summary>Mermaid source</summary><pre>{source}</pre></details>
+      {visible?.url && <button type="button" className="flow-diagram-fit" aria-pressed={fit} onClick={() => setFit(v => !v)}>{fit ? 'Actual size' : 'Fit width'}</button>}</div>
   </figure>;
 });
