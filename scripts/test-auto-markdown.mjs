@@ -296,7 +296,7 @@ assert.equal(repairMixedCode('# Prose\n\nconst text is a reserved word in this e
   assert.match(output, /- Product\n- Industries/);
   assert.match(output, /- Kong\n- Hyperspell\n- AgentMail/);
   assert.ok(output.includes(fence + 'javascript\nconst x = 1;\n\n\nconsole.log(x);\n' + fence));
-  assert.doesNotMatch(output.replace(/\x60{3}[\s\S]*?\x60{3}/g, ''), /\n{3,}/);
+  assert.doesNotMatch(output.replace(/\x60{3}[\s\S]*?\x60{3}/g, '[protected code]'), /\n{3,}/);
   assert.equal(format(output), output, 'Recovered web capture must be idempotent');
   assert.equal(format('# Notes\n\n\n\nA paragraph.\n\n\n\nAnother paragraph.'), '# Notes\n\nA paragraph.\n\nAnother paragraph.');
 }
