@@ -12,7 +12,7 @@ import { cancelNavigation, navigateScroll } from '../lib/scrollMotion';
 import { rehypePreviewColors } from '../lib/previewColors';
 import { rehypeTableBadges } from '../lib/tableBadges';
 import { hexOccurrences } from '../lib/hexColor';
-import { htmlPreviewDocument } from '../lib/htmlPreview';
+import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -192,7 +192,7 @@ function HtmlCanvas({ source, embedded = false, scrollRef }: {
     : <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>;
   return <div className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
     <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
-      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" srcDoc={documentHtml} referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" allow={HTML_FRAME_PERMISSIONS} allowFullScreen srcDoc={documentHtml} referrerPolicy="no-referrer"
       onLoad={() => iframe.current?.contentWindow?.postMessage({
         type: 'flow-html-scroll', progress: progress.current,
       }, '*')} />

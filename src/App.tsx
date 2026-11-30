@@ -28,7 +28,7 @@ import { formatPlainTextAsMarkdown, shouldAutoFormatPaste, isFragmentedMarkdownC
 import { formatMarkdownAction } from './lib/autoMarkdownAction';
 import { repairLanguage } from './lib/codeRepair';
 import { repairCodeAction } from './lib/codeRepairAction';
-import { inferTitle, isUntitledTitle } from './lib/title';
+import { inferTitle, inferHtmlTitle, isUntitledTitle } from './lib/title';
 import { editorPosition, previewPosition, restoreEditorPosition } from './lib/scrollPosition';
 import { readPageMode, rememberPageMode } from './lib/pageMode';
 import { cancelNavigation } from './lib/scrollMotion';
@@ -142,7 +142,7 @@ function normalizeStartupDocument(original: FlowDocument): FlowDocument {
       if (doc.titleAuto && !doc.fileName) doc.title = inferTitle(markdown);
     }
   }
-  if (doc.plannerKind || doc.asset || doc.fileName || !doc.markdown.trim() ||
+  if (doc.plannerKind || doc.asset || (doc.fileName && !(doc.titleAuto && isHtmlPage(doc))) || !doc.markdown.trim() ||
       (!doc.titleAuto && !isUntitledTitle(doc.title))) return doc;
   const title = inferTitle(doc.markdown, doc.language);
   return title === doc.title && doc.titleAuto ? doc : { ...doc, title, titleAuto: true };
@@ -165,7 +165,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>('dark');
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => parseAccentTheme(readPrefs().accentTheme));
   const [diagramStyle, setDiagramStyle] = useState<'sketch' | 'clean'>(() => readPrefs().diagramStyle === 'clean' ? 'clean' : 'sketch');
-  const [htmlRuntimeControls, setHtmlRuntimeControls] = useState(() => readPrefs().htmlRuntimeControls !== false);
+  const [htmlRuntimeControls, setHtmlRuntimeControls] = useState(() => readPrefs().htmlToolkitEnabled === true);
   const [htmlFollowLight, setHtmlFollowLight] = useState(() => readPrefs().htmlFollowLight === true);
   const [mode, setMode] = useState<Mode>('write');
   const [closingPreview, setClosingPreview] = useState(false);
@@ -453,7 +453,7 @@ export default function App() {
   }, [compact]);
   useEffect(() => {
     if (!loaded) return;
-    savePrefs({ theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeDocumentId: activeId,
+    savePrefs({ theme, accentTheme, diagramStyle, htmlToolkitEnabled: htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeDocumentId: activeId,
       activeWorkspaceId: workspaceId, recentIds,
       splitPercent: storedSplitPercent });
   }, [loaded, theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeId, workspaceId, recentIds, storedSplitPercent]);
@@ -1315,6 +1315,10 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         titleAuto: false, createdAt: now, updatedAt: now,
       };
       const htmlFolder = isHtmlPage(doc) ? await htmlDestination() : undefined;
+      if (htmlFolder || isHtmlPage(doc)) {
+        const htmlTitle = inferHtmlTitle(doc.markdown);
+        if (htmlTitle) { doc.title = htmlTitle; doc.titleAuto = true; }
+      }
       if (htmlFolder) {
         doc.workspaceId = htmlFolder.workspaceId;
         doc.folderId = htmlFolder.id;
@@ -1969,7 +1973,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           <h3 id="settings-html-title">HTML preview</h3>
           <div className="settings-switches">
             <button type="button" role="switch" aria-checked={htmlRuntimeControls} onClick={() => setHtmlRuntimeControls(v => !v)}>
-              <span>Floating runtime controls</span><span className="settings-switch" aria-hidden="true" />
+              <span>HTML toolkit</span><span className="settings-switch" aria-hidden="true" />
             </button>
             <button type="button" role="switch" aria-checked={htmlFollowLight} onClick={() => setHtmlFollowLight(v => !v)}>
               <span>Match light appearance</span><span className="settings-switch" aria-hidden="true" />

@@ -160,6 +160,18 @@ assert.ok(!htmlPreviewDocument('<html></html>', { route: '/</script><script>bad(
 
 const player = readFileSync(new URL('../src/components/HtmlPlayPage.tsx', import.meta.url), 'utf8');
 const phone = readFileSync(new URL('../src/components/IPhoneFrame.tsx', import.meta.url), 'utf8');
+assert.match(player, /readPrefs\(\)\.htmlToolkitEnabled === true/);
+assert.match(player, /<span>HTML toolkit<\/span>/);
+assert.match(player, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
+assert.match(transformed, /function setCap/);
+assert.match(transformed, /function setMeter/);
+assert.match(transformed, /flow-media-controls/);
+assert.match(transformed, /media\.controls=false/);
+assert.match(transformed, /worker-src https: blob:/);
+for (const script of transformed.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  // Parse both injected scripts without executing the large fixture.
+  new (await import('node:vm')).Script(script[1]);
+}
 for (const pair of ['<IPhoneFrame', 'width: 306, height: 623',
   'width: 340 * phoneScale, height: 700 * phoneScale',
   'setControlsVisible(current => !current)']) {
@@ -239,3 +251,33 @@ assert.match(player, /width: tabletSize.width, height: tabletSize.height/);
 assert.match(player, /setFrameRoute\(currentRoute\(\)\);\s*setDevice\(next\)/);
 assert.match(player, /label="Orientation"/);
 assert.match(player, /name="tablet"/);
+
+// The default path preserves the original native functions and never samples
+// display frames. A capped frame admits all callbacks with its timestamp.
+const queue=new Map();let sequence=0;const callbacks=[];
+const request=function(cb){queue.set(++sequence,cb);return sequence;};
+const cancel=function(id){queue.delete(id);};
+const schedulerSource=htmlSource.slice(htmlSource.indexOf("    'var target=0"),htmlSource.indexOf("    // Read computed page colors"));
+const schedulerStrings=schedulerSource.split('\n').filter(line=>line.trim().startsWith("'")).map(line=>line.trim().slice(1,-2)).join('\n');
+const clock={requestAnimationFrame:request,cancelAnimationFrame:cancel};
+const control=runInNewContext(schedulerStrings+'\n({setCap,setMeter})',{window:clock,performance:{now:()=>0},parent:{postMessage(){}}});
+assert.equal(clock.requestAnimationFrame,request);
+assert.equal(queue.size,0);
+control.setCap(30);
+function flushFrame(ts){const batch=[...queue.entries()];for(const [id,cb] of batch){if(queue.delete(id))cb(ts);}}
+clock.requestAnimationFrame(ts=>callbacks.push(['a',ts]));
+clock.requestAnimationFrame(ts=>callbacks.push(['b',ts]));
+flushFrame(100);
+assert.deepEqual(callbacks,[['a',100],['b',100]]);
+clock.requestAnimationFrame(ts=>callbacks.push(['c',ts]));
+const cancelled=clock.requestAnimationFrame(()=>{throw Error('cancel failed')});
+flushFrame(116);
+clock.cancelAnimationFrame(cancelled);
+flushFrame(134);
+assert.deepEqual(callbacks,[['a',100],['b',100],['c',134]]);
+control.setCap(0);
+clock.requestAnimationFrame(ts=>callbacks.push(['d',ts]));
+flushFrame(150);
+assert.equal(callbacks.at(-1)[0],'d');
+control.setMeter(true);assert.equal(queue.size,1);
+control.setMeter(false);assert.equal(queue.size,0);
