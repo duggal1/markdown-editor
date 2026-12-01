@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import NumberFlow from '@number-flow/react';
 import type { EditorView } from '@codemirror/view';
 import MarkdownEditor, { formatEditor } from './components/MarkdownEditor';
+import HtmlCanvas from './components/HtmlCanvas';
 import { setTaskChecked, taskMarkerEdit } from './lib/taskList';
 import WorkspaceTree from './components/WorkspaceTree';
 import { plannerId, type PlannerKind } from './lib/planner';
@@ -44,7 +45,7 @@ import {
 } from './lib/store';
 
 const MarkdownPreview = lazy(() => import('./components/MarkdownPreview'));
-const FlowAI = lazy(() => import('./components/FlowAI'));
+
 
 type TreeActions = Pick<ComponentProps<typeof WorkspaceTree>,
   'onOpen' | 'onOpenPlanner' | 'onSelectFolder' | 'onNewPageInSelection' | 'onNewDocument' | 'onNewFolder' | 'onRenameFolder' | 'onRenameDocument' |
@@ -196,7 +197,6 @@ export default function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [htmlSurfaceTone, setHtmlSurfaceTone] = useState<'dark' | 'light'>('dark');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [flowAIOpen, setFlowAIOpen] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
   const [autoFormatting, setAutoFormatting] = useState(false);
   const autoFormatInFlight = useRef(false);
@@ -774,25 +774,6 @@ export default function App() {
     window.requestAnimationFrame(() => editorRef.current?.focus());
   }, [selectDocument, workspaceId, workspaces]);
 
-  async function createAIDocument(markdown: string) {
-    const folder = folders.find(item => item.id === selectedFolderId);
-    const target = folder?.workspaceId || workspaceId || workspaces[0]?.id;
-    if (!target) throw Error('No workspace selected.');
-    const title = inferTitle(markdown, 'markdown');
-    const slug = title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70) || 'document';
-    let fileName = slug + '.md', n = 2;
-    const names = new Set([...live.current.values()].filter(doc => doc.workspaceId === target && doc.folderId === folder?.id).map(doc => doc.fileName));
-    while (names.has(fileName)) fileName = slug + '-' + n++ + '.md';
-    const stamp = Date.now();
-    const doc: FlowDocument = { id: uid(), workspaceId: target, folderId: folder?.id, title, titleAuto: false, fileName, fileType:'text', language:'markdown', markdown, createdAt:stamp, updatedAt:stamp };
-    await saveDoc(doc);
-    live.current.set(doc.id,doc);
-    setDocs(items => [doc,...items]);
-    setQuery('');
-    selectDocument(doc.id);
-    setFlowAIOpen(false);
-  }
-
   function createPageInSelection() {
     const folder = folders.find(item => item.id === selectedFolderId);
     makeDocument(folder?.workspaceId || workspaceId, folder?.id);
@@ -1297,7 +1278,8 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           const plainText = !languageForFile(file.name) && !isMarkdownFile(file.name) &&
             (/\.txt$/i.test(file.name) || file.type === 'text/plain');
           const mixedMarkdown = isMarkdownFile(file.name) && (isFragmentedMarkdownCapture(decoded) || normalizeMixedContent(decoded) !== decoded);
-          markdown = plainText || mixedMarkdown
+          // Pasted HTML in a .txt file must not pass through Markdown repair.
+          markdown = detectRawCode(decoded) === 'html' ? decoded : plainText || mixedMarkdown
             ? await formatMarkdownAction(decoded, { atDocumentStart: true, manual: false }).catch(() => decoded)
             : decoded;
         }
@@ -1740,7 +1722,6 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         <button type="button" className="private-new-page" onClick={createPageInSelection}>
           <Icon name="edit" size={17}/> New page <kbd>+</kbd>
         </button>
-        <button type="button" className="private-new-page" onClick={() => setFlowAIOpen(true)}><Icon name="edit" size={17}/> Ask Flow AI</button>
         <WorkspaceTree
           workspaces={workspaces} documents={matching} allDocuments={docs} folders={folders} newFolderId={newFolderId}
           activeId={activeId} activeWorkspaceId={workspaceId} selectedFolderId={folders.some(folder => folder.id === selectedFolderId) ? selectedFolderId : null} reveal={treeReveal}
@@ -1871,6 +1852,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
             <Suspense fallback={<div className="preview-loading">Rendering…</div>}>
               {(presentationMode !== 'write' || (closingPreview && animatePaneLayout)) && (active?.asset
                 ? <AssetPreview document={active} src={assetView?.id === active.id ? assetView.url : null} onExport={() => exportDocument(active)} theme={theme} />
+                : activeHtml ? <HtmlCanvas key={active?.id || 'html'} source={previewText} scrollRef={previewScrollRef} theme={theme} followLight={htmlFollowLight} />
                 : <MarkdownPreview key={active?.id || 'preview'} markdown={previewText} sourceLanguage={active?.language} scrollRef={previewScrollRef} theme={theme} accent={accentTheme} diagramStyle={diagramStyle} htmlFollowLight={htmlFollowLight} onToggleTask={onToggleTask} onSvgEdit={onSvgEdit} />)}
             </Suspense>
           </motion.div>
@@ -1917,7 +1899,6 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
             }}><Icon name="download" size={15}/><span>Export as PDF</span><small>.pdf</small></button>
         </motion.div>}
       </AnimatePresence>, document.body)}
-      {flowAIOpen && <Suspense fallback={null}><FlowAI onClose={() => setFlowAIOpen(false)} onCreate={createAIDocument}/></Suspense>}
       {shareOpen && active && !active.plannerKind && (activeHtml || Boolean(readSiteRecord(active.id))
         ? <HtmlSiteDialog key={active.id} documentId={active.id}
             title={live.current.get(active.id)?.title || active.title}
