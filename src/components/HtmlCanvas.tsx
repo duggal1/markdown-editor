@@ -61,10 +61,9 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
     parent.dispatchEvent(new Event('flow-preview-ready'));
     return () => parent.removeEventListener('flow-preview-position', onPosition);
   }, [scrollRef]);
-  if (!documentHtml) return embedded ? null
-    : <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>;
   return <div ref={host} className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
-    {ready && <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
+    {!documentHtml && !embedded && <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>}
+    {ready && documentHtml && <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
       sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" srcDoc={documentHtml} loading="eager" referrerPolicy="no-referrer"
       onLoad={() => iframe.current?.contentWindow?.postMessage({
         type: 'flow-html-scroll', progress: progress.current,
