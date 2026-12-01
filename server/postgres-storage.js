@@ -97,11 +97,9 @@ export async function list({ prefix, limit = 1000, cursor }) {
 /** Batch metadata checks on one consistent snapshot, without transferring bodies. */
 export async function heads(paths) {
   if (!paths.length) return [];
-  const db = database();
-  const result = await db.batch(paths.map(path => headQuery().bind({ path })),
-    { readOnly: true, isolation: 'repeatable read', ...(process.env.FLOW_DB_METRICS === '1' ? { metrics: 'us' } : {}) });
-  if (result.metrics) console.info('Flow storage head batch', { total: result.metrics.total, roundTrips: result.metrics.roundTrips });
-  return result.map(rows => rows[0] || null);
+  const rows = await database().select(fields).from(objects).where(and(inArray(objects.path, [...new Set(paths)]), live()));
+  const found = new Map(rows.map(row => [row.pathname, row]));
+  return paths.map(path => found.get(path) || null);
 }
 let preparedVersioned;
 const versionedQuery = () => preparedVersioned ||= database().select({
