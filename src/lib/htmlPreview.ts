@@ -42,7 +42,7 @@ const RUNTIME_SCROLLBARS = '<style id="flow-runtime-scrollbars">' + [
   'html[data-flow-tone]::-webkit-scrollbar-track,html[data-flow-tone] body::-webkit-scrollbar-track{background:transparent;}',
 ].join('') + '</style>';
 
-function injectedBridge(route: string, forceLight = false): string {
+function injectedBridge(route: string, forceLight = false, runtime = false): string {
   // Literal JSON protects quoted paths and avoids inserting user input as JS.
   return '<script>' + [
     '(function(){',
@@ -52,11 +52,12 @@ function injectedBridge(route: string, forceLight = false): string {
     'var nativeFrame=window.requestAnimationFrame.bind(window);',
     'var nativeCancel=window.cancelAnimationFrame.bind(window);',
     'var callbacks=new Map(), nextId=1, last=0;',
+    'if(' + JSON.stringify(runtime) + '){',
     'window.requestAnimationFrame=function(callback){',
     ' var id=nextId++;',
     ' function run(ts){',
     '  if(!callbacks.has(id))return;',
-    '  if(target>0&&ts-last<1000/target-0.8){callbacks.set(id,nativeFrame(run));return;}',
+    '  if(target>0&&ts!==last&&ts-last<1000/target-0.8){callbacks.set(id,nativeFrame(run));return;}',
     '  if(target>0)last=ts;',
     '  callbacks.delete(id);callback(ts);',
     ' }',
@@ -68,6 +69,7 @@ function injectedBridge(route: string, forceLight = false): string {
     ' if(ts-tick>=1000){parent.postMessage({type:"flow-runtime-fps",fps:Math.round(frames*1000/(ts-tick))},"*");frames=0;tick=ts;}',
     ' nativeFrame(meter);}',
     'nativeFrame(meter);',
+    '}',
     // Read computed page colors inside the opaque-origin iframe; the parent
     // cannot inspect them directly. Sample only on load/style changes, never
     // in the FPS loop. Canvas converts modern CSS colors (incl. oklch) to sRGB.
@@ -190,7 +192,7 @@ export function htmlPreviewDocument(source: string, options: HtmlPreviewOptions 
   if (!looksLikeHtml(source)) return null;
   const csp = '<meta http-equiv="Content-Security-Policy" content="' + CSP.replace(/"/g, '&quot;') + '">';
   const lightStyle = options.forceLight ? '<style id="flow-light-preview">html[data-flow-light="true"]{filter:invert(1) hue-rotate(180deg)!important;color-scheme:dark;}html[data-flow-light="true"] :is(img,video,canvas,picture > img){filter:invert(1) hue-rotate(180deg)!important;}</style>' : '';
-  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight);
+  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight, options.runtime);
   // Inject before user-authored scripts. Do not parse/serialize 10 MB of HTML.
   if (/<head\b[^>]*>/i.test(source)) {
     return source.replace(/<head\b[^>]*>/i, head => head + injected);
