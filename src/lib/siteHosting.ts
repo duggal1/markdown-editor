@@ -47,7 +47,7 @@ function signal(documentId: string, status: SiteStatus, error?: string) {
 async function send(method: 'POST' | 'PUT' | 'DELETE', body: object) {
   const response = await fetch('/api/site', {
     method, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), cache: 'no-store',
+    body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(60000),
   });
   const json = await response.json().catch(() => null) as { error?: string } | null;
   if (!response.ok) throw new Error(json?.error || 'HTML publishing failed (' + response.status + ')');
@@ -65,13 +65,14 @@ async function verifyPublicRoute(id: string, signal?: AbortSignal): Promise<bool
 /** Never claim "Live" merely because a Blob was committed. */
 export async function verifyHostedHtml(id: string, signal?: AbortSignal): Promise<boolean> {
   if (!ID.test(id)) return false;
-  const response = await fetch('/api/site?id=' + encodeURIComponent(id) + '&status=1', {
-    method: 'GET', signal, cache: 'no-store',
-  });
+  const [response, routeReady] = await Promise.all([
+    fetch('/api/site?id=' + encodeURIComponent(id) + '&status=1', { method: 'GET', signal, cache: 'no-store' }),
+    verifyPublicRoute(id, signal),
+  ]);
   if (!response.ok) return false;
   const value = await response.json().catch(() => null) as { published?: boolean } | null;
   if (value?.published !== true) return false;
-  return verifyPublicRoute(id, signal);
+  return routeReady;
 }
 
 function chunkText(source: string): string[] {
@@ -90,6 +91,11 @@ function chunkText(source: string): string[] {
 async function uploadSnapshot(doc: FlowDocument, record: SiteRecord) {
   const size = new Blob([doc.markdown]).size;
   if (size > MAX_BYTES) throw new Error('Cloud hosting supports HTML up to 10 MB. The local preview remains available.');
+  if (size <= FAST_PUBLISH_BYTES && size > 0) {
+    await send('PUT', { action: 'inline', id: record.id, secret: record.secret, html: doc.markdown });
+    if (!await verifyHostedHtml(record.id)) throw new Error('Published HTML is not available yet. Retry publishing.');
+    return;
+  }
   const chunks = chunkText(doc.markdown);
   if (chunks.length < 1 || chunks.length > 80) throw new Error('HTML document is too large to publish.');
   const version = crypto.randomUUID().replaceAll('-', '');
@@ -140,7 +146,7 @@ export function queueSiteSync(doc: FlowDocument, immediate = false, force = fals
         signal(doc.id, 'error', error instanceof Error ? error.message : 'Cloud upload failed');
       }
     });
-  }, immediate ? 0 : 2200);
+  }, immediate ? 0 : 650);
 }
 export async function publishHtml(doc: FlowDocument): Promise<SiteRecord> {
   if (!isHtmlPage(doc)) throw new Error('Only HTML pages can be hosted as interactive sites.');
