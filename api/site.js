@@ -102,8 +102,14 @@ async function streamSite(res, id, metadata, raw = false) {
   }
   // Stream chunks rather than buffering a 10 MB response in a serverless
   // function, preserving both peak memory and hosted response-size limits.
-  for (let index = 0; index < metadata.chunks; index++) {
-    const blob = await get(chunkPath(id, metadata.version, index), { access: 'private', useCache: false });
+  // Read a bounded window concurrently; preserve byte order and backpressure.
+  const windowSize = 4;
+  for (let start = 0; start < metadata.chunks; start += windowSize) {
+    const parts = await Promise.all(Array.from({ length: Math.min(windowSize, metadata.chunks - start) }, (_, offset) =>
+      get(chunkPath(id, metadata.version, start + offset), { access: 'private', useCache: false })));
+    for (let offset = 0; offset < parts.length; offset++) {
+    const index = start + offset;
+    const blob = parts[offset];
     if (!blob?.stream || blob.statusCode !== 200) {
       if (!res.headersSent) return respond(res, 503, { error: 'Site content unavailable' });
       throw new Error('Published site missing chunk ' + index);
@@ -111,6 +117,7 @@ async function streamSite(res, id, metadata, raw = false) {
     let part = await new Response(blob.stream).text();
     if (index === 0 && !raw) part = injectBootstrap(part, id);
     if (!res.write(part)) await once(res, 'drain');
+    }
   }
   res.end();
 }
@@ -218,6 +225,18 @@ export default async function handler(req, res) {
       // best-effort cleanup; the metadata must be removed to revoke access.
       await del(metaPath(id));
       return respond(res, 200, { revoked: true });
+    }
+    if (body.action === 'inline') {
+      if (typeof body.html !== 'string' || !body.html.length || Buffer.byteLength(body.html, 'utf8') > FAST_PUBLISH_BYTES) {
+        return respond(res, 413, { error: 'Inline HTML must be between 1 byte and 256 KiB' });
+      }
+      const version = randomBytes(16).toString('hex');
+      await put(chunkPath(id, version, 0), body.html, {
+        access: 'private', addRandomSuffix: false, allowOverwrite: false,
+        contentType: 'text/plain; charset=utf-8', cacheControlMaxAge: 60,
+      });
+      await writeMeta(id, { ...meta, version, chunks: 1, size: Buffer.byteLength(body.html, 'utf8'), updatedAt: Date.now() }, true);
+      return respond(res, 200, { published: true, version });
     }
     if (body.action === 'chunk') {
       const { version, index, text } = body;
