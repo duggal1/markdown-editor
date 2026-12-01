@@ -97,23 +97,22 @@ export async function list({ prefix, limit = 1000, cursor }) {
 /** Batch metadata checks on one consistent snapshot, without transferring bodies. */
 export async function heads(paths) {
   if (!paths.length) return [];
-  const db = database();
-  const result = await db.batch(paths.map(path => headQuery().bind({ path })),
-    { readOnly: true, isolation: 'repeatable read', ...(process.env.FLOW_DB_METRICS === '1' ? { metrics: 'us' } : {}) });
-  if (result.metrics) console.info('Flow storage head batch', { total: result.metrics.total, roundTrips: result.metrics.roundTrips });
-  return result.map(rows => rows[0] || null);
+  const rows = await database().select(fields).from(objects).where(and(inArray(objects.path, [...new Set(paths)]), live()));
+  const found = new Map(rows.map(row => [row.pathname, row]));
+  return paths.map(path => found.get(path) || null);
 }
-let preparedVersioned;
-const versionedQuery = () => preparedVersioned ||= database().select({
-  etag: objects.etag, data: sql`convert_from(${objects.body}, 'UTF8')`,
-}).from(objects).where(and(eq(objects.path, sql.placeholder('path')),
-  or(isNull(objects.expiresAt), sql`${objects.expiresAt} > now()`))).limit(1).prepare('flow_versioned_json_v1');
+
 /** Batch independent manifest reads; do not fetch note bodies or lose CAS tokens. */
 export async function readVersionedMany(paths) {
   if (!paths.length) return [];
-  const results = await database().batch(paths.map(path => versionedQuery().bind({ path })),
-    { readOnly: true, isolation: 'repeatable read' });
-  return results.map(rows => rows[0] ? { etag: rows[0].etag, value: JSON.parse(rows[0].data) } : { etag: undefined, value: null });
+  const rows = await database().select({ pathname: objects.path, etag: objects.etag,
+    data: sql`convert_from(${objects.body}, 'UTF8')`,
+  }).from(objects).where(and(inArray(objects.path, [...new Set(paths)]), live()));
+  const found = new Map(rows.map(row => [row.pathname, row]));
+  return paths.map(path => {
+    const row = found.get(path);
+    return row ? { etag: row.etag, value: JSON.parse(row.data) } : { etag: undefined, value: null };
+  });
 }
 /** Import immutable legacy objects; reject differing data rather than overwriting. */
 export async function importObject(path, data, options = {}) {

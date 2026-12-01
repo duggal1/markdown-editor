@@ -74,6 +74,13 @@ assert.equal((await mockRequest('POST', { html: '' })).status, 413,
   'Empty inline publishing must fail.');
 assert.equal((await mockRequest('POST', { html: 'x'.repeat(256 * 1024 + 1) })).status, 413,
   'Oversized inline requests must use the existing chunked upload path.');
+const nextQuickHtml = quickHtml.replace('Ready', 'Updated');
+assert.equal((await mockRequest('PUT', { id: quick.body.id, secret: 'invalid', action: 'inline', html: nextQuickHtml })).status, 403);
+assert.equal((await mockRequest('PUT', { id: quick.body.id, secret: quick.body.secret, action: 'inline', html: '' })).status, 413);
+const quickUpdate = await mockRequest('PUT', { id: quick.body.id, secret: quick.body.secret, action: 'inline', html: nextQuickHtml });
+assert.equal(quickUpdate.status, 200);
+assert.notEqual(quickUpdate.body.version, quick.body.version);
+assert.equal((await mockRequest('GET', {}, { id: quick.body.id, raw: '1' })).html, nextQuickHtml);
 assert.equal((await mockRequest('DELETE', { id: quick.body.id, secret: quick.body.secret })).status, 200);
 
 const created = await mockRequest('POST');

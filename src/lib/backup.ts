@@ -215,7 +215,7 @@ export function retryBackup() {
   if (pending.size || running.size) announce('pending');
   if (!draining && pending.size) void drain();
 }
-function schedule(delay = 250) {
+function schedule(delay = 100) {
   if (timer !== undefined || draining) return;
   timer = window.setTimeout(() => { timer = undefined; void drain(); }, delay);
 }
@@ -241,7 +241,7 @@ async function drain() {
   }));
   draining = false;
   announce(failed ? 'error' : pending.size || running.size ? 'pending' : 'synced');
-  if (pending.size) schedule(failed ? 30000 : 250);
+  if (pending.size) schedule(failed ? 30000 : 100);
 }
 function enqueueBackup(kind: BackupKind, value: Value) {
   if (!backupEnabled()) return;
