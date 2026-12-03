@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { htmlPreviewDocument } from '../lib/htmlPreview';
+import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
 
 type PositionEvent = CustomEvent<{ line: number; total: number }>;
 
@@ -64,7 +64,7 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
   return <div ref={host} className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
     {!documentHtml && !embedded && <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>}
     {ready && documentHtml && <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
-      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" srcDoc={documentHtml} loading="eager" referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" allow={HTML_FRAME_PERMISSIONS} allowFullScreen srcDoc={documentHtml} loading="eager" referrerPolicy="no-referrer"
       onLoad={() => iframe.current?.contentWindow?.postMessage({
         type: 'flow-html-scroll', progress: progress.current,
       }, '*')} />}

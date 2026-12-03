@@ -246,3 +246,55 @@ assert.match(player, /width: tabletSize.width, height: tabletSize.height/);
 assert.match(player, /setFrameRoute\(currentRoute\(\)\);\s*setDevice\(next\)/);
 assert.match(player, /label="Orientation"/);
 assert.match(player, /name="tablet"/);
+
+
+// GPU/game runtime contract: preserve isolation, native canvas APIs and assets.
+const { HTML_FRAME_PERMISSIONS } = mod.exports;
+for (const feature of ['fullscreen', 'autoplay', 'picture-in-picture', 'gamepad']) {
+  assert.ok(HTML_FRAME_PERMISSIONS.includes(feature + ' *'));
+}
+const inlineCanvas = readFileSync(new URL('../src/components/HtmlCanvas.tsx', import.meta.url), 'utf8');
+for (const frame of [player, inlineCanvas]) {
+  assert.match(frame, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
+  assert.doesNotMatch(frame, /allow-same-origin/);
+}
+for (const directive of ['connect-src https: wss: blob: data:', 'font-src https: data: blob:', 'style-src ']) {
+  assert.ok(transformed.includes(directive));
+  assert.ok(apiSource.includes(directive));
+}
+const authored = '<!doctype html><html><body><script>const fake = "<head>";</script><canvas></canvas></body></html>';
+const isolated = htmlPreviewDocument(authored, { runtime: true });
+assert.ok(isolated.indexOf('Content-Security-Policy') < isolated.indexOf('const fake'));
+assert.ok(isolated.includes('<script>const fake = "<head>";</script>'));
+assert.doesNotMatch(isolated, /GPUCanvasContext\.prototype|HTMLCanvasElement\.prototype|WebGLRenderingContext\.prototype/);
+const queue = new Map();
+let sequence = 0;
+const calls = [];
+const request = cb => { queue.set(++sequence, cb); return sequence; };
+const cancel = id => queue.delete(id);
+const clock = { requestAnimationFrame: request, cancelAnimationFrame: cancel };
+const schedulerSource = htmlSource.slice(htmlSource.indexOf("    'var target=0"), htmlSource.indexOf("    // Read computed page colors"));
+const schedulerStrings = schedulerSource.split('\n').filter(line => line.trim().startsWith("'")).map(line => line.trim().slice(1, -2)).join('\n');
+const scheduler = runInNewContext(schedulerStrings + '\n({setCap,setMeter})', { window: clock, performance: { now: () => 0 }, parent: { postMessage() {} } });
+assert.equal(clock.requestAnimationFrame, request);
+assert.equal(queue.size, 0);
+function flushGameFrame(ts) { for (const [id, cb] of [...queue]) if (queue.delete(id)) cb(ts); }
+scheduler.setCap(30);
+clock.requestAnimationFrame(ts => calls.push(['a', ts]));
+clock.requestAnimationFrame(ts => calls.push(['b', ts]));
+flushGameFrame(0);
+assert.deepEqual(calls, [['a', 0], ['b', 0]]);
+clock.requestAnimationFrame(ts => calls.push(['c', ts]));
+const canceled = clock.requestAnimationFrame(() => { throw Error('Cancelled callback ran'); });
+flushGameFrame(16);
+clock.cancelAnimationFrame(canceled);
+flushGameFrame(34);
+assert.deepEqual(calls, [['a', 0], ['b', 0], ['c', 34]]);
+scheduler.setCap(0);
+clock.requestAnimationFrame(ts => calls.push(['d', ts]));
+flushGameFrame(50);
+assert.equal(calls.at(-1)[0], 'd');
+scheduler.setMeter(true);
+assert.equal(queue.size, 1);
+scheduler.setMeter(false);
+assert.equal(queue.size, 0);

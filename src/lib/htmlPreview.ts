@@ -10,6 +10,9 @@ export function looksLikeHtml(source: string): boolean {
     /^\s*<!doctype\s+html(?:\s|>)/i.test(source.slice(0, 200));
 }
 
+// Delegate only game/media capabilities; never grant same-origin access to authored HTML.
+export const HTML_FRAME_PERMISSIONS = 'fullscreen *; autoplay *; picture-in-picture *; gamepad *';
+
 export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight?: boolean };
 
 // An opaque origin means no access to Flow's cookies or local storage. HTTPS
@@ -18,10 +21,10 @@ export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight
 const CSP = [
   "default-src https: data: blob:",
   "script-src 'unsafe-inline' 'unsafe-eval' https: blob:",
-  "style-src 'unsafe-inline' https:",
-  "connect-src https: wss:",
+  "style-src 'unsafe-inline' https: blob: data:",
+  "connect-src https: wss: blob: data:",
   "img-src https: data: blob:",
-  "font-src https: data:",
+  "font-src https: data: blob:",
   "media-src https: data: blob:",
   "worker-src https: blob:",
   "object-src 'none'",
@@ -48,27 +51,33 @@ function injectedBridge(route: string, forceLight = false, runtime = false): str
     '(function(){',
     'var currentRoute=' + JSON.stringify(route).replace(/</g, '\\u003c') + ';',
     'window.__FLOW_SITE_ROUTE__=currentRoute;',
-    'var target=0, frames=0, tick=performance.now();',
-    'var nativeFrame=window.requestAnimationFrame.bind(window);',
-    'var nativeCancel=window.cancelAnimationFrame.bind(window);',
-    'var callbacks=new Map(), nextId=1, last=0;',
-    'if(' + JSON.stringify(runtime) + '){',
-    'window.requestAnimationFrame=function(callback){',
-    ' var id=nextId++;',
-    ' function run(ts){',
-    '  if(!callbacks.has(id))return;',
-    '  if(target>0&&ts!==last&&ts-last<1000/target-0.8){callbacks.set(id,nativeFrame(run));return;}',
-    '  if(target>0)last=ts;',
-    '  callbacks.delete(id);callback(ts);',
-    ' }',
-    ' callbacks.set(id,nativeFrame(run));return id;',
-    '};',
-    'window.cancelAnimationFrame=function(id){var handle=callbacks.get(id);',
-    ' if(handle!==undefined){nativeCancel(handle);callbacks.delete(id);}};',
+    'var target=0, frames=0, tick=0, meterHandle=null, installed=false;',
+    'var originalFrame=window.requestAnimationFrame, originalCancel=window.cancelAnimationFrame;',
+    'var nativeFrame=originalFrame.bind(window),nativeCancel=originalCancel.bind(window);',
+    'var callbacks=new Map(), last=-Infinity, seen=-1, admitted=true;',
+    'function setCap(value){',
+    ' if(target===value)return;target=value;last=-Infinity;seen=-1;',
+    ' if(!target||installed)return;installed=true;',
+    ' window.requestAnimationFrame=function(callback){',
+    '  if(typeof callback!=="function"||!target)return nativeFrame(callback);',
+    '  var id=nativeFrame(run);callbacks.set(id,id);return id;',
+    '  function run(ts){',
+    '   if(!callbacks.has(id))return;',
+    '   if(ts!==seen){seen=ts;admitted=!target||ts-last>=1000/target-0.8;if(admitted)last=ts;}',
+    '   if(target&&!admitted){callbacks.set(id,nativeFrame(run));return;}',
+    '   callbacks.delete(id);callback(ts);',
+    '  }',
+    ' };',
+    ' window.cancelAnimationFrame=function(id){var handle=callbacks.get(id);',
+    '  if(handle!==undefined){nativeCancel(handle);callbacks.delete(id);}else nativeCancel(id);',
+    ' };',
+    '}',
     'function meter(ts){frames++;',
     ' if(ts-tick>=1000){parent.postMessage({type:"flow-runtime-fps",fps:Math.round(frames*1000/(ts-tick))},"*");frames=0;tick=ts;}',
-    ' nativeFrame(meter);}',
-    'nativeFrame(meter);',
+    ' meterHandle=nativeFrame(meter);}',
+    'function setMeter(enabled){',
+    ' if(enabled&&meterHandle===null){frames=0;tick=performance.now();meterHandle=nativeFrame(meter);}',
+    ' else if(!enabled&&meterHandle!==null){nativeCancel(meterHandle);meterHandle=null;}',
     '}',
     // Read computed page colors inside the opaque-origin iframe; the parent
     // cannot inspect them directly. Sample only on load/style changes, never
@@ -171,7 +180,7 @@ function injectedBridge(route: string, forceLight = false, runtime = false): str
     '  scrollTo(0,Math.max(0,root.scrollHeight-innerHeight)*progress);',
     ' }',
     ' if(e.data.type==="flow-runtime-settings"){',
-    '  var fps=Number(e.data.fps);target=[30,60,120].includes(fps)?fps:0;',
+    '  var fps=Number(e.data.fps);if(' + JSON.stringify(runtime) + '){setCap(e.data.active!==false&&[30,60,120].includes(fps)?fps:0);setMeter(e.data.diagnostics===true);}',
     '  if(document.documentElement.dataset)document.documentElement.dataset.flowPhone=e.data.phone===true||e.data.device==="tablet"?"true":"false";',
     ' }',
     ' if(e.data.type==="flow-runtime-popstate"){',
@@ -194,12 +203,19 @@ export function htmlPreviewDocument(source: string, options: HtmlPreviewOptions 
   const lightStyle = options.forceLight ? '<style id="flow-light-preview">html[data-flow-light="true"]{filter:invert(1) hue-rotate(180deg)!important;color-scheme:dark;}html[data-flow-light="true"] :is(img,video,canvas,picture > img){filter:invert(1) hue-rotate(180deg)!important;}</style>' : '';
   const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight, options.runtime);
   // Inject before user-authored scripts. Do not parse/serialize 10 MB of HTML.
-  if (/<head\b[^>]*>/i.test(source)) {
-    return source.replace(/<head\b[^>]*>/i, head => head + injected);
+  const prefix = source.slice(0, 12_000);
+  // Stop at the first authored element other than html/head; do not mistake
+  // a shader, JS string or comment containing "<head>" for the document head.
+  const opening = /<!--[\s\S]*?(?:-->|$)|<!doctype\b[^>]*>|<[a-z][\w:-]*\b[^>]*>/gi;
+  let htmlEnd = 0;
+  for (const match of prefix.matchAll(opening)) {
+    if (/^<!--|^<!doctype/i.test(match[0])) continue;
+    const end = match.index! + match[0].length;
+    if (/^<head\b/i.test(match[0])) return source.slice(0, end) + injected + source.slice(end);
+    if (/^<html\b/i.test(match[0])) { htmlEnd = end; continue; }
+    break;
   }
-  if (/<html\b[^>]*>/i.test(source)) {
-    return source.replace(/<html\b[^>]*>/i, html => html + '<head>' + injected + '</head>');
-  }
+  if (htmlEnd) return source.slice(0, htmlEnd) + '<head>' + injected + '</head>' + source.slice(htmlEnd);
   const doctype = source.match(/^\s*<!doctype\s+html\b[^>]*>/i);
   if (doctype) return source.slice(0, doctype[0].length) + injected + source.slice(doctype[0].length);
   return injected + source;

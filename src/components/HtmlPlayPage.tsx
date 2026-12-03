@@ -4,7 +4,7 @@ import { Icon } from './Icons';
 import RuntimeSelect, { type RuntimeOption } from './RuntimeSelect';
 import IPhoneFrame from './IPhoneFrame';
 import { tabletViewport, fitDevice, type TabletOrientation } from '../lib/deviceViewport';
-import { htmlPreviewDocument } from '../lib/htmlPreview';
+import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
 import { loadDoc, readPrefs, type FlowDocument } from '../lib/store';
 import { decodeLocalHtmlId } from '../lib/localHtmlId';
 import HtmlSiteDialog from './HtmlSiteDialog';
@@ -266,7 +266,7 @@ export default function HtmlPlayPage() {
     : { width: '100%', height: '100%' };
 
   function sendSettings() {
-    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: fpsLimit, phone, device }, '*');
+    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: fpsLimit, phone, device, active: controlsVisible, diagnostics: controlsVisible && expanded }, '*');
   }
   function selectDevice(next: PreviewDevice) {
     if (next === device) return;
@@ -285,7 +285,7 @@ export default function HtmlPlayPage() {
     setLeft(Math.max(8, Math.min(max, dragging.current.left + event.clientX - dragging.current.x)));
   }
   function stopDrag() { dragging.current = null; }
-  useEffect(() => { sendSettings(); }, [fpsLimit, html, device, orientation, reload]);
+  useEffect(() => { sendSettings(); }, [fpsLimit, html, device, orientation, reload, controlsVisible, expanded]);
 
   async function openShare() {
     if (!LOCAL || !localDocument || openingShare) return;
@@ -308,6 +308,7 @@ export default function HtmlPlayPage() {
   const frame = html && <iframe key={frameRoute + ':' + reload}
     ref={iframe} title={title} srcDoc={html}
     sandbox="allow-scripts allow-forms allow-pointer-lock allow-downloads allow-modals"
+    allow={HTML_FRAME_PERMISSIONS} allowFullScreen
     referrerPolicy="no-referrer" style={phone
       ? { width: 306, height: 623 }
       : tablet ? { width: tabletSize.width, height: tabletSize.height } : frameStyle} onLoad={sendSettings} />;
