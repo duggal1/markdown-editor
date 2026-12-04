@@ -125,8 +125,7 @@ export default function RuntimeSelect<T extends string | number>({
         role="option" aria-selected={option.value === value}
         className="html-runtime-option" tabIndex={index === focused ? 0 : -1}
         onClick={() => choose(option.value)} onFocus={() => setFocused(index)}
-        whileHover={reduce ? undefined : { x: 1 }}
-        whileTap={reduce ? undefined : { scale: .985 }}
+        whileTap={reduce ? undefined : { scale: .98 }}
         transition={{ duration: reduce ? 0 : .12 }}>
         <span>{option.label}</span>
         {option.value === value && <Icon name="check" size={15} />}
@@ -142,8 +141,8 @@ export default function RuntimeSelect<T extends string | number>({
         aria-labelledby={id + '-label ' + id + '-value'}
         aria-controls={open ? id + '-options' : undefined}
         onClick={toggle} onKeyDown={handleKey}
-        whileTap={reduce ? undefined : { scale: .985 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 32 }}>
+        whileTap={reduce ? undefined : { scale: .98 }}
+        transition={{ duration: reduce ? 0 : .12, ease: [0.16, 1, 0.3, 1] }}>
         <span id={id + '-value'}>{options[selected]?.label}</span>
         <motion.span className="html-runtime-chevron" animate={{ rotate: open ? 180 : 0 }}
           transition={{ duration: reduce ? 0 : .18, ease: [0.22, 1, 0.36, 1] }}>

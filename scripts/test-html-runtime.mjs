@@ -278,6 +278,10 @@ const authored = '<!doctype html><html><body><script>const fake = "<head>";</scr
 const isolated = htmlPreviewDocument(authored, { runtime: true });
 assert.ok(isolated.indexOf('Content-Security-Policy') < isolated.indexOf('const fake'));
 assert.ok(isolated.includes('<script>const fake = "<head>";</script>'));
+const game = htmlPreviewDocument(authored, { runtime: true, nativeMedia: true, sampleTone: false });
+assert.doesNotMatch(game, /flow-media-controls|media\.controls=false|flow-light-preview/);
+assert.match(game, /if\(false\)\{var previousTone=/);
+assert.ok(game.includes('<script>const fake = "<head>";</script>'));
 assert.doesNotMatch(isolated, /GPUCanvasContext\.prototype|HTMLCanvasElement\.prototype|WebGLRenderingContext\.prototype/);
 const queue = new Map();
 let sequence = 0;

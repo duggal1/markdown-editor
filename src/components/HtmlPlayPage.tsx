@@ -54,12 +54,11 @@ const FPS_OPTIONS: RuntimeOption<number>[] = [
   { value: 60, label: '60 FPS' },
   { value: 120, label: '120 FPS' },
 ];
-const spring = { type: 'spring' as const, stiffness: 475, damping: 33 };
+const pressMotion = { duration: .12, ease: [0.16, 1, 0.3, 1] as const };
 const FULLSCREEN_INTENT = 'flow.html-player.fullscreen.v1';
 
 export default function HtmlPlayPage() {
   const reduce = useReducedMotion();
-  const [glass, setGlass] = useState<'dark' | 'light'>('dark');
   const [source, setSource] = useState<string | null>(null);
   const [title, setTitle] = useState('HTML preview');
   const [localDocument, setLocalDocument] = useState<FlowDocument | null>(null);
@@ -202,10 +201,7 @@ export default function HtmlPlayPage() {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframe.current?.contentWindow || !event.data) return;
-      if (event.data.type === 'flow-runtime-theme' &&
-          (event.data.theme === 'dark' || event.data.theme === 'light')) {
-        setGlass(event.data.theme);
-      } else if (event.data.type === 'flow-runtime-fps' && Number.isFinite(event.data.fps)) {
+      if (event.data.type === 'flow-runtime-fps' && Number.isFinite(event.data.fps)) {
         setObservedFps(Math.min(1000, Math.max(0, Math.round(event.data.fps))));
       } else if (event.data.type === 'flow-runtime-route') {
         const route = safeRoute(event.data.path);
@@ -243,7 +239,7 @@ export default function HtmlPlayPage() {
   // The original iPhone artboard is 340×700. Its iframe viewport is 306×623
   // after the supplied 44px top inset. Scale the entire artboard uniformly.
   const html = useMemo(() => source ? htmlPreviewDocument(source, {
-    runtime: true, route: frameRoute, forceLight,
+    runtime: true, route: frameRoute, forceLight, nativeMedia: true, sampleTone: false,
   }) : null, [source, frameRoute, forceLight]);
   const dimensions = resolution === 'auto' ? null : PRESETS[resolution];
   const selectedWidth = dimensions?.[0] || 0;
@@ -316,7 +312,7 @@ export default function HtmlPlayPage() {
       ? { width: 306, height: 623 }
       : tablet ? { width: tabletSize.width, height: tabletSize.height } : frameStyle} onLoad={sendSettings} />;
 
-  return <main className="html-play-page" data-glass={glass}
+  return <main className="html-play-page" data-glass="light"
     data-preview-device={device} aria-label="Full HTML preview">
     <div className="html-play-surface" ref={surface}>
       {error ? <div className="html-play-error" role="alert">
@@ -330,7 +326,7 @@ export default function HtmlPlayPage() {
               }}>
                 <div style={{ width: 340, height: 700, transformOrigin: 'top left',
                   transform: 'scale(' + phoneScale + ')' }}>
-                  <IPhoneFrame isDark={glass === 'dark'}>{frame}</IPhoneFrame>
+                  <IPhoneFrame isDark={false}>{frame}</IPhoneFrame>
                 </div>
               </div>
             </div>
@@ -352,15 +348,13 @@ export default function HtmlPlayPage() {
           title="Drag controls horizontally" aria-label="Drag controls"
           onPointerDown={startDrag} onPointerMove={moveDrag}
           onPointerUp={stopDrag} onPointerCancel={stopDrag}
-          whileTap={reduce ? undefined : { scale: .92 }} transition={spring}>
+          whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
           <Icon name="grip" size={16} />
         </motion.button>
         <motion.button type="button" className="html-play-toggle"
           aria-label={expanded ? 'Collapse HTML toolkit' : 'Expand HTML toolkit'}
           aria-expanded={expanded} onClick={() => setExpanded(current => !current)}
-          whileHover={reduce ? undefined : { scale: 1.025 }}
-          whileTap={reduce ? undefined : { scale: .96 }} transition={spring}>
-          <span className="html-play-led" />
+          whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
           <span>HTML toolkit</span>
           <motion.span className="html-play-chevron" animate={{ rotate: expanded ? 180 : 0 }}
             transition={{ duration: reduce ? 0 : .2, ease: [0.22, 1, 0.36, 1] }}>
@@ -369,14 +363,13 @@ export default function HtmlPlayPage() {
         </motion.button>
         {LOCAL && <motion.button type="button" aria-label="Share HTML" title="Share HTML · create a public link"
           disabled={!localDocument || openingShare} onClick={() => { void openShare(); }}
-          whileTap={reduce ? undefined : { scale: .92 }} transition={spring}>
+          whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
           <Icon name="link" size={16} />
         </motion.button>}
         <motion.button type="button" className="html-play-hide"
           title="Hide controls (Ctrl/⌘ Shift H)" aria-label="Hide runtime controls"
           onClick={() => setControlsVisible(false)}
-          whileHover={reduce ? undefined : { scale: 1.075 }}
-          whileTap={reduce ? undefined : { scale: .9 }} transition={spring}>
+          whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
           <Icon name="close" size={14} />
         </motion.button>
       </motion.div>
@@ -389,19 +382,16 @@ export default function HtmlPlayPage() {
           transition={{ duration: reduce ? 0 : .23, ease: [0.22, 1, 0.36, 1] }}>
           <div className="html-play-device-switch" role="group" aria-label="Device preview">
             <motion.button type="button" aria-pressed={device === 'desktop'} onClick={() => selectDevice('desktop')}
-              whileTap={reduce ? undefined : { scale: .97 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="desktop" size={16} /> Desktop
             </motion.button>
             <motion.button type="button" aria-pressed={phone}
               onClick={() => selectDevice('phone')}
-              whileTap={reduce ? undefined : { scale: .97 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="phone" size={15} /> iPhone
             </motion.button>
             <motion.button type="button" aria-pressed={tablet} onClick={() => selectDevice('tablet')}
-              whileTap={reduce ? undefined : { scale: .97 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="tablet" size={15} /> iPad
             </motion.button>
           </div>
@@ -414,20 +404,17 @@ export default function HtmlPlayPage() {
           <div className="html-play-panel-actions">
             <motion.button type="button"
               onClick={() => { setObservedFps(null); setFrameRoute(currentRoute()); setReload(value => value + 1); }}
-              whileTap={reduce ? undefined : { scale: .95 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="refresh" size={15} /> Reload
             </motion.button>
             <motion.button type="button"
               onClick={() => { void toggleFullscreen(); }}
-              whileTap={reduce ? undefined : { scale: .95 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="maximize" size={15} />
               {nativeFullscreen ? 'Exit fullscreen' : resumeFullscreen ? 'Resume fullscreen' : 'Fullscreen'}
             </motion.button>
             {LOCAL && <motion.a href="/"
-              whileTap={reduce ? undefined : { scale: .95 }}
-              whileHover={reduce ? undefined : { y: -1 }} transition={spring}>
+              whileTap={reduce ? undefined : { scale: .98 }} transition={reduce ? { duration: 0 } : pressMotion}>
               <Icon name="back" size={15} /> Editor
             </motion.a>}
           </div>

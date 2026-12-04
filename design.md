@@ -9,35 +9,9 @@ Start every new UI design with zero decorative borders. Distinguish components t
 
 The HTML remains edge-to-edge and visually untouched in Desktop mode. Editor chrome must never leak into fullscreen. The controls are a small, movable utility at the top-left, not a second application drawn over the website.
 
-## Glass is transparency plus optical blur
+## Light glass and soft surfaces
 
-Do **not** substitute a nearly opaque grey rectangle for glass. The page behind a panel must remain visibly present, but softly diffused.
-
-- Dark HTML: a reference-style 12% to 7% black gradient, 15px real backdrop blur, 20% white hairline and a shallow 0 2px 6px shadow.
-- Light HTML: 42% to 28% white gradient, charcoal text, 15px blur, 12% black hairline and shallow shadow.
-- The compact pill, expanded panel, selector trigger, open dropdown, selected row, and action controls must share one consistent optical system. Do not stack opaque backgrounds inside translucent containers.
-- Backdrop brightness is part of readability; avoid creating a solid dark sheet to hide content. **No border, no 1px stroke, no inset border-like shadow and no hard focus ring** on runtime UI. Rely on spacing, contrast and transparent backdrop blur. No added outer shadow, glows, fake refraction layers, or CSS borders on the player controls.
-- Context comes from the embedded page's computed background color via the existing sandbox message bridge, not the editor theme. Both theme variants need to be visibly different and tested against dark and light HTML.
-- Keep **one authoritative set** of HTML runtime CSS rules. No accumulating overrides at the end of the stylesheet.
-
-## Hierarchy and geometry
-
-- Compact handle: about 170px wide, 39px tall, 14–16px radii, 12px text. Drag area and toggle are distinct hit targets.
-- Expanded glass: about 264px wide, tight 9–10px interior spacing, 9–10px outer radii. Device switch, resolution, FPS, and compact actions only. No paragraphs or technical explanations.
-- Custom dropdowns: optically matching glass, readable 11–12px labels, 32–36px rows, rounded 6–8px; menus float above other controls. No OS-native opaque select menu. **Hover and selection are dark black-opacity blur over dark HTML and off-white-opacity blur over light HTML. Never grey or solid selected backgrounds.**
-- A dropdown menu is portaled as a sibling of the blurred panel, inside the HTML player root; it must blur the **page behind it**, not merely another already-blurred surface. Recalculate its fixed anchor position on scroll and resize.
-- Icons: existing Hugeicons, 1.6–1.75 stroke; align to an optical grid. Mouse targets have `cursor: pointer`, while the drag grip uses `grab`.
-- Motion: transform and opacity only, ~160–230ms with decelerating easing, spring for taps; honor `prefers-reduced-motion`. No animated blur, shadow, layout shift, or continuous decorations.
-- Controls must not cover or intercept HTML beyond their small footprint. Hide remains available.
-
-## iPhone: respect the embedded HTML theme
-
-The only permitted background change is inside the iPhone preview and is based on the **embedded HTML's computed light/dark tone**, not the editor's theme or simply selecting iPhone.
-
-- Dark HTML in iPhone mode: keep the original dark player canvas and dark SVG frame. Never force a white background.
-- Light HTML in iPhone mode: use neutral-50 (`#fafafa`) outside the phone and neutral-100 (`#f5f5f5`) behind the original SVG and clipped screen. Do not recolor the embedded document.
-- Desktop: no additional color or theme rules.
-- Top-left FPS pill, device switch, resolution and frame-rate dropdowns: restore the pre-refraction layout, colors, and interactions; no new decoration, shadow or motion.
+The HTML player chrome is always white, regardless of the authored HTML theme. Preserve the authored graphics, audio, CSS and original phone viewport. Keep the existing 15px backdrop blur and saturation; use translucent white fills, soft inset lighting only (blur at least 4px), darkened nested controls, 9999px pills, 28px panels and 20px menus. No decorative borders, outer shadows or surface gradients. Keyboard focus is the only outline exception. Dropdowns remain portaled to blur the actual scene. Reduced-transparency fallback is solid white. Hover changes color; press scales to .98 without a spring; reduced motion disables animation. Preserve the small movable top-left footprint and hide control. The phone and tablet shell use the light palette without recoloring the embedded game.
 
 ## iPhone: render the supplied SVG, not an invented phone
 
@@ -66,7 +40,7 @@ The embedded iframe has an actual **306px layout viewport** and a visible 623px 
 - CSS lives in the one HTML runtime section in `src/styles.css`. Remove superseded rules rather than appending competing patches.
 - Keep the HTML iframe sandbox, public routes, autosync and FPS bridge working.
 - For iPhone frame preview, hide scrollbar *chrome* inside the sandboxed iframe without disabling mouse, touch or keyboard scrolling. On desktop, tint scrollbar thumbs dark over dark HTML and light over light HTML. Do not replace them with bright grey browser bars.
-- Test dark and light glass variables, translucent backgrounds, reference 1px outer hairline, shallow shadow, no inset strokes, opacity-only hover/selected backgrounds, nonzero backdrop blur, fixed SVG frame geometry, removal of duplicate bezels, custom dropdown stacking, and iPhone scrollbar hiding with scrolling preserved.
+- Test fixed white glass, translucent backgrounds, soft inset shadows, pill controls, focus, reduced transparency, nonzero backdrop blur, fixed SVG frame geometry, custom dropdown stacking, and mobile scrollbar hiding with scrolling preserved.
 - Run the complete CI suite and the production build. Merge only after checks pass and verify the exact production deployment commit.
 
 ## Public HTML routing and share dialog (November 2026)
