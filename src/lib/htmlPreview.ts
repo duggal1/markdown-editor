@@ -13,7 +13,7 @@ export function looksLikeHtml(source: string): boolean {
 // Delegate only game/media capabilities; never grant same-origin access to authored HTML.
 export const HTML_FRAME_PERMISSIONS = 'fullscreen *; autoplay *; picture-in-picture *; gamepad *';
 
-export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight?: boolean };
+export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight?: boolean; nativeMedia?: boolean; sampleTone?: boolean };
 
 // An opaque origin means no access to Flow's cookies or local storage. HTTPS
 // modules, shaders, GLB assets, and workers can load when their host allows CORS.
@@ -45,7 +45,7 @@ const RUNTIME_SCROLLBARS = '<style id="flow-runtime-scrollbars">' + [
   'html[data-flow-tone]::-webkit-scrollbar-track,html[data-flow-tone] body::-webkit-scrollbar-track{background:transparent;}',
 ].join('') + '</style>';
 
-function injectedBridge(route: string, forceLight = false, runtime = false): string {
+function injectedBridge(route: string, forceLight = false, runtime = false, sampleTone = true): string {
   // Literal JSON protects quoted paths and avoids inserting user input as JS.
   return '<script>' + [
     '(function(){',
@@ -82,6 +82,7 @@ function injectedBridge(route: string, forceLight = false, runtime = false): str
     // Read computed page colors inside the opaque-origin iframe; the parent
     // cannot inspect them directly. Sample only on load/style changes, never
     // in the FPS loop. Canvas converts modern CSS colors (incl. oklch) to sRGB.
+    'if(' + JSON.stringify(sampleTone || forceLight) + '){',
     'var previousTone="", colorProbe=document.createElement("canvas");',
     'colorProbe.width=colorProbe.height=1;',
     'var colorContext=colorProbe.getContext("2d",{willReadFrequently:true});',
@@ -133,6 +134,7 @@ function injectedBridge(route: string, forceLight = false, runtime = false): str
     'else watchTone();',
     'window.addEventListener("load",scheduleTone);',
     'try{matchMedia("(prefers-color-scheme:dark)").addEventListener("change",scheduleTone);}catch(_){}',
+    '}',
     // Keep the document opaque-origin; emulate app-relative history without
     // navigating the frame into Flow itself. Hash routers remain native.
     'var push=history.pushState.bind(history), replace=history.replaceState.bind(history);',
@@ -268,7 +270,7 @@ export function htmlPreviewDocument(source: string, options: HtmlPreviewOptions 
   if (!looksLikeHtml(source)) return null;
   const csp = '<meta http-equiv="Content-Security-Policy" content="' + CSP.replace(/"/g, '&quot;') + '">';
   const lightStyle = options.forceLight ? '<style id="flow-light-preview">html[data-flow-light="true"]{filter:invert(1) hue-rotate(180deg)!important;color-scheme:dark;}html[data-flow-light="true"] :is(img,video,canvas,picture > img){filter:invert(1) hue-rotate(180deg)!important;}</style>' : '';
-  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight, options.runtime) + MEDIA_CONTROLS;
+  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight, options.runtime, options.sampleTone) + (options.nativeMedia ? '' : MEDIA_CONTROLS);
   // Inject before user-authored scripts. Do not parse/serialize 10 MB of HTML.
   const prefix = source.slice(0, 12_000);
   // Stop at the first authored element other than html/head; do not mistake
