@@ -39,7 +39,7 @@ import TokenCounter from './components/TokenCounter';
 import { localSaveDelay } from './lib/saveSchedule';
 import type { SearchHit } from './lib/searchIndex';
 import {
-  clearRecovery, isLocallyCommitted, loadDoc, loadWorkspace, recoverMissingBackup, readPrefs, removeDoc, removeEmptyDraft, removeFolder, removeWorkspaceTree,
+  clearRecovery, isLocallyCommitted, loadDoc, loadWorkspace, loadWorkspaceHead, recoverMissingBackup, readPrefs, removeDoc, removeEmptyDraft, removeFolder, removeWorkspaceTree,
   saveDoc, saveFolder, savePrefs, saveRecovery, uid,
   type FlowDocument, type Folder, type Mode, type Theme, type Workspace,
 } from './lib/store';
@@ -151,6 +151,8 @@ function normalizeStartupDocument(original: FlowDocument): FlowDocument {
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
   const [startupSlow, setStartupSlow] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -282,41 +284,47 @@ export default function App() {
     let worker: Worker | null = null;
     let startupFrame = 0;
     let startupTimer = 0;
-    let maintenanceTimer = 0;
+    let syncTimer = 0;
+    let indexTimer = 0;
+    let indexIds: string[] = [];
+    let cursor = 0;
+    const launchPrefs = readPrefs();
     const slowTimer = window.setTimeout(() => { if (alive) setStartupSlow(true); }, 12000);
-    const repairInactive = () => {
-      if (!alive) return;
-      const deadline = performance.now() + 6;
-      const changed = new Map<string, FlowDocument>();
-      for (const id of startupPending.current) {
-        startupPending.current.delete(id);
-        const original = live.current.get(id);
-        if (original && id !== activeIdRef.current) {
-          const next = normalizeStartupDocument(original);
-          if (next !== original) {
-            live.current.set(id, next); changed.set(id, next);
-            void saveDoc(next).catch(() => { if (alive) setNotice('Could not save recovered Markdown structure.'); });
-            worker?.postMessage({ type: 'upsert', document: { id, workspaceId: next.workspaceId, title: next.title, markdown: next.markdown, updatedAt: next.updatedAt } });
-          }
-        }
-        if (performance.now() >= deadline) break;
-      }
-      if (changed.size) setDocs(items => items.map(item => changed.get(item.id) || item));
-      if (startupPending.current.size) maintenanceTimer = window.setTimeout(repairInactive, 32);
+    const asSearchDocument = ({ id, workspaceId, title, markdown, updatedAt }: FlowDocument) =>
+      ({ id, workspaceId, title, markdown, updatedAt });
+    const indexNext = () => {
+      if (!alive || !worker || cursor >= indexIds.length) return;
+      const documents = indexIds.slice(cursor, cursor += 4).flatMap(id => {
+        const doc = live.current.get(id);
+        return doc ? [asSearchDocument(doc)] : [];
+      });
+      worker.postMessage({ type: 'index-batch', documents });
     };
-    try {
-      worker = new Worker(new URL('./workers/search.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (event: MessageEvent<{ type: 'result'; requestId: number; hits: SearchHit[] }>) => {
-        if (event.data.type === 'result' && event.data.requestId === searchRequest.current) {
-          setSearchResults(event.data.hits);
-          setSearchPending(false);
-        }
-      };
-      workerRef.current = worker;
-    } catch { /* Title-only fallback is available without workers. */ }
-    void loadWorkspace().then(data => {
+    const startIndex = () => {
+      if (!worker || !alive) return;
+      indexIds = [...live.current.keys()];
+      cursor = 0;
+      worker.postMessage({ type: 'index-start', ids: indexIds });
+      indexNext();
+    };
+    const startWorker = () => {
       if (!alive) return;
-      const prefs = readPrefs();
+      try {
+        worker = new Worker(new URL('./workers/search.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (event: MessageEvent<{ type: 'result' | 'indexed'; requestId: number; hits: SearchHit[] }>) => {
+          if (!alive) return;
+          if (event.data.type === 'indexed') indexTimer = window.setTimeout(indexNext, 16);
+          else if (event.data.type === 'result' && event.data.requestId === searchRequest.current) {
+            setSearchResults(event.data.hits);
+            setSearchPending(false);
+          }
+        };
+        workerRef.current = worker;
+        startIndex();
+      } catch { /* Title/content fallback remains available. */ }
+    };
+    const applyInitial = (data: Awaited<ReturnType<typeof loadWorkspace>>) => {
+      const prefs = launchPrefs;
       const selected = data.documents.find(doc => doc.id === prefs.activeDocumentId) || data.documents[0];
       // Do not run legacy content rewriting on the critical startup path.
       const restored = data.documents;
@@ -357,54 +365,94 @@ export default function App() {
       modeRef.current = restoredMode;
       setMode(restoredMode);
       setPreviewText(first.markdown);
-      // Yield a frame before cloning the entire workspace into the search worker
-      // or doing per-document cloud reconciliation. Use the current live map,
-      // not a stale startup snapshot, if an edit occurs before the callback.
+
+      clearTimeout(slowTimer);
+      setLoaded(true);
+    };
+    const finishCatalog = (data: Awaited<ReturnType<typeof loadWorkspace>>, headWasShown: boolean) => {
+      if (!alive) return;
+      if (headWasShown) {
+        const merged = new Map(data.documents.map(doc => [doc.id, doc]));
+        // An edit made while the catalog was loading must never be replaced by
+        // the older snapshot. Keep the mounted editor's document identity.
+        for (const [id, doc] of live.current) merged.set(id, doc);
+        live.current = merged;
+        const restored = [...merged.values()];
+        startupPending.current = new Set(restored.filter(doc => doc.id !== activeIdRef.current).map(doc => doc.id));
+        setDocs(restored);
+        setFolders(data.folders);
+        setWorkspaces(data.workspaces);
+        setRecentIds(restoreRecent(launchPrefs.recentIds, restored));
+      }
+      setCatalogReady(true);
+      startWorker();
+      // The editor and catalog do not wait for backup, HTML hosting or repair.
+      syncTimer = window.setTimeout(() => {
+        if (!alive) return;
+        const current = [...live.current.values()];
+        resumeBackup({ workspaces: data.workspaces, folders: data.folders, documents: current });
+        current.forEach(queueSharedSync);
+        current.forEach(doc => queueSiteSync(doc));
+        if (data.recoverMissing) {
+          void recoverMissingBackup({ ...data, documents: current }).then(recovered => {
+            if (!alive) return;
+            if (recovered.workspaces.length) setWorkspaces(items => [...items, ...recovered.workspaces.filter(ws => !items.some(item => item.id === ws.id))]);
+            if (recovered.folders.length) setFolders(items => [...items, ...recovered.folders.filter(folder => !items.some(item => item.id === folder.id))]);
+            const added = recovered.documents.filter(doc => !live.current.has(doc.id));
+            for (const doc of added) { live.current.set(doc.id, doc); startupPending.current.add(doc.id); }
+            if (added.length) {
+              setDocs(items => [...items, ...added.filter(doc => !items.some(item => item.id === doc.id))]);
+              for (const doc of added) worker?.postMessage({ type: 'upsert', document: asSearchDocument(doc) });
+            }
+          }).catch(() => { if (alive) setNotice('Some backed-up pages could not be recovered. Local pages are available. Reload to retry.'); });
+        }
+        const htmlFolders = new Map(data.folders.filter(folder => folder.name.trim().toLowerCase() === 'html sites').map(folder => [folder.id, folder]));
+        for (const doc of current) {
+          const folder = doc.folderId ? htmlFolders.get(doc.folderId) : undefined;
+          if (folder && isHtmlPage(doc)) void queueImportedHtmlBackup(doc, folder, data.workspaces.find(ws => ws.id === folder.workspaceId)).catch(() => {});
+        }
+      }, 750);
+    };
+    const markReady = () => {
+      performance.mark('flow:workspace-ready');
+      if (performance.getEntriesByName('flow:boot-start', 'mark').length)
+        performance.measure('flow:workspace-startup', 'flow:boot-start', 'flow:workspace-ready');
+    };
+    const fail = (headWasShown: boolean) => {
+      clearTimeout(slowTimer);
+      if (!alive) return;
+      if (headWasShown) setCatalogError(true);
+      else { setSaveState('error'); setNotice('Workspace could not be recovered. Existing data was not changed. Reload to retry.'); }
+    };
+    void loadWorkspaceHead().then(head => {
+      if (!alive) return;
+      if (!head) {
+        void loadWorkspace().then(data => {
+          if (!alive) return;
+          applyInitial(data);
+          startupFrame = requestAnimationFrame(() => {
+            startupTimer = window.setTimeout(() => { if (alive) { markReady(); finishCatalog(data, false); } }, 0);
+          });
+        }).catch(() => fail(false));
+        return;
+      }
+      applyInitial(head);
+      // Paint the actual last-open page before opening the bulk read transaction.
       startupFrame = requestAnimationFrame(() => {
         startupTimer = window.setTimeout(() => {
           if (!alive) return;
-          performance.mark('flow:workspace-ready');
-          if (performance.getEntriesByName('flow:boot-start', 'mark').length) {
-            performance.measure('flow:workspace-startup', 'flow:boot-start', 'flow:workspace-ready');
-          }
-          maintenanceTimer = window.setTimeout(repairInactive, 32);
-          const current = [...live.current.values()];
-          resumeBackup({ workspaces: data.workspaces, folders: data.folders, documents: current });
-          worker?.postMessage({ type: 'index', documents: current.map(({ id, workspaceId, title, markdown, updatedAt }) => ({ id, workspaceId, title, markdown, updatedAt })) });
-          current.forEach(queueSharedSync);
-          current.forEach(doc => queueSiteSync(doc));
-          if (data.recoverMissing) {
-            void recoverMissingBackup({ ...data, documents: current }).then(recovered => {
-              if (!alive) return;
-              if (recovered.workspaces.length) setWorkspaces(items => [...items, ...recovered.workspaces.filter(ws => !items.some(item => item.id === ws.id))]);
-              if (recovered.folders.length) setFolders(items => [...items, ...recovered.folders.filter(folder => !items.some(item => item.id === folder.id))]);
-              const added = recovered.documents.filter(doc => !live.current.has(doc.id));
-              for (const doc of added) { live.current.set(doc.id, doc); startupPending.current.add(doc.id); }
-              if (added.length) { clearTimeout(maintenanceTimer); maintenanceTimer = window.setTimeout(repairInactive, 32); }
-              if (added.length) {
-                setDocs(items => [...items, ...added.filter(doc => !items.some(item => item.id === doc.id))]);
-                for (const doc of added) worker?.postMessage({ type: 'upsert', document: {
-                  id: doc.id, workspaceId: doc.workspaceId, title: doc.title, markdown: doc.markdown, updatedAt: doc.updatedAt
-                } });
-              }
-            }).catch(() => { if (alive) setNotice('Some backed-up pages could not be recovered. Local pages are available. Reload to retry.'); });
-          }
-           const htmlFolders = new Map(data.folders.filter(folder => folder.name.trim().toLowerCase() === 'html sites').map(folder => [folder.id, folder]));
-           for (const doc of current) {
-             const folder = doc.folderId ? htmlFolders.get(doc.folderId) : undefined;
-             if (folder && isHtmlPage(doc)) void queueImportedHtmlBackup(doc, folder, data.workspaces.find(ws => ws.id === folder.workspaceId)).catch(() => {});
-           }
+          markReady();
+          void loadWorkspace().then(data => finishCatalog(data, true)).catch(() => fail(true));
         }, 0);
       });
-      clearTimeout(slowTimer);
-      setLoaded(true);
-    }).catch(() => { clearTimeout(slowTimer); if (alive) { setSaveState('error'); setNotice('Workspace could not be recovered. Existing data was not changed. Reload to retry.'); } });
+    }).catch(() => fail(false));
     return () => {
       alive = false;
       clearTimeout(slowTimer);
       cancelAnimationFrame(startupFrame);
       clearTimeout(startupTimer);
-      clearTimeout(maintenanceTimer);
+      clearTimeout(syncTimer);
+      clearTimeout(indexTimer);
       worker?.terminate();
       workerRef.current = null;
       for (const timer of saveTimers.current.values()) clearTimeout(timer);
@@ -470,11 +518,11 @@ export default function App() {
     };
   }, [compact]);
   useEffect(() => {
-    if (!loaded) return;
+    if (!catalogReady) return;
     savePrefs({ theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeDocumentId: activeId,
       activeWorkspaceId: workspaceId, recentIds,
       splitPercent: storedSplitPercent });
-  }, [loaded, theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeId, workspaceId, recentIds, storedSplitPercent]);
+  }, [catalogReady, theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode, sidebarOpen, activeId, workspaceId, recentIds, storedSplitPercent]);
 
   const flush = useCallback((id: string) => {
     const timer = saveTimers.current.get(id);
@@ -876,6 +924,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     }
   }
   async function turnOnBackup(throwOnError = false) {
+    if (!catalogReady) { setNotice('Your workspace is still loading.'); if (throwOnError) throw Error('Workspace catalog is not ready'); return; }
     try {
       await enableBackup();
       resumeBackup({ workspaces, folders, documents: [...live.current.values()] });
@@ -1252,6 +1301,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     }
   }
   async function importFiles(incoming: File[]) {
+    if (!catalogReady) { setNotice('Your workspace is still loading. Retry the import shortly.'); return; }
     if (!incoming.length || importInFlight.current) return;
     importInFlight.current = true;
     setSaveDuration(0);
@@ -1679,7 +1729,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
   // Start the grace period only while a blank draft is not the active page.
   // Keep deadlines across unrelated renders; reopen cancels the countdown.
   useEffect(() => {
-    if (!loaded) return;
+    if (!catalogReady) return;
     const eligible = new Set<string>();
     const timers: number[] = [];
     const deadlines = draftDeadlines.current;
@@ -1707,7 +1757,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     return () => { for (const timer of timers) clearTimeout(timer); };
     // Deletion uses current refs and the existing guarded persistence path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, docs, activeId]);
+  }, [catalogReady, docs, activeId]);
   const previousPageId = recentIds.find(id => id !== activeId && live.current.has(id) && !live.current.get(id)?.plannerKind);
   const treeActions = useTreeActions({
     onOpen: selectDocument, onOpenPlanner: openPlanner, onSelectFolder: setSelectedFolderId, onNewPageInSelection: createPageInSelection,
@@ -1739,13 +1789,15 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
                 event.preventDefault(); selectDocument(matching[0].id); setQuery('');
               }
             }}
-            placeholder="Search" aria-label="Search page names and content"
+            placeholder="Search" disabled={!catalogReady} aria-label="Search page names and content"
             aria-keyshortcuts="Meta+K Control+K" />
           <kbd aria-hidden="true">{/Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
         </label>
-        <button type="button" className="private-new-page" onClick={createPageInSelection}>
+        <button type="button" className="private-new-page" onClick={createPageInSelection} disabled={!catalogReady}>
           <Icon name="edit" size={17}/> New page <kbd>+</kbd>
         </button>
+        {!catalogReady && <div className="filetree-empty" role="status">{catalogError ? 'Other pages could not be loaded.' : 'Loading other pages…'}{catalogError && <button type="button" onClick={() => window.location.reload()}>Retry</button>}</div>}
+        <div inert={!catalogReady} style={{ display: 'contents' }}>
         <WorkspaceTree
           workspaces={workspaces} documents={matching} allDocuments={docs} folders={folders} newFolderId={newFolderId}
           activeId={activeId} activeWorkspaceId={workspaceId} selectedFolderId={folders.some(folder => folder.id === selectedFolderId) ? selectedFolderId : null} reveal={treeReveal}
@@ -1753,12 +1805,13 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
           search={query} searchHits={searchResults} searchPending={searchPending}
           {...treeActions}
         />
+        </div>
         <div className="sidebar-bottom">
           <a className="draw-sidebar-entry" href="/draw" onPointerEnter={warmDrawModule} onPointerDown={warmDrawModule} onFocus={warmDrawModule}><Icon name="edit" size={16} /> Draw screenshots</a>
-          {cloudState === 'off' ? <button className="sidebar-bottom-action" disabled={!loaded}
+          {cloudState === 'off' ? <button className="sidebar-bottom-action" disabled={!catalogReady}
             title="Privately back up every workspace and page to cloud storage. No public links are created."
             onClick={() => { void turnOnBackup(); }}><Icon name="download" size={16} /> Enable cloud sync</button>
-            : <button type="button" className="sidebar-bottom-action cloud-sync-action" disabled={!loaded}
+            : <button type="button" className="sidebar-bottom-action cloud-sync-action" disabled={!catalogReady}
               data-sync-state={cloudState} title="Sync private notes now" onClick={() => {
                 resumeBackup({ workspaces, folders, documents: [...live.current.values()] });
                 retryBackup();
@@ -1766,7 +1819,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
               <Icon name={cloudState === 'synced' ? 'check' : 'history'} size={16} />
               <span className="cloud-sync-label" role="status">{cloudState === 'synced' ? (backupScope() === 'html' ? 'HTML backup synced' : 'Cloud synced') : cloudState === 'error' ? 'Sync failed · retry' : 'Syncing…'}</span>
             </button>}
-          {cloudState !== 'off' && backupScope() === 'html' && <button className="sidebar-bottom-action cloud-sync-action" disabled={!loaded} onClick={() => { void turnOnBackup(); }}><Icon name="download" size={16} /> Sync all notes</button>}
+          {cloudState !== 'off' && backupScope() === 'html' && <button className="sidebar-bottom-action cloud-sync-action" disabled={!catalogReady} onClick={() => { void turnOnBackup(); }}><Icon name="download" size={16} /> Sync all notes</button>}
           {cloudState === 'off'
             ? <button className="sidebar-bottom-action" onClick={() => { void recoverCloudWorkspace(); }}>
                 <Icon name="history" size={16} /> Restore cloud backup</button>
