@@ -267,7 +267,7 @@ export default function HtmlPlayPage() {
     : { width: '100%', height: '100%' };
 
   function sendSettings() {
-    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: controlsVisible ? fpsLimit : 0, phone, device, diagnostics: controlsVisible && expanded }, '*');
+    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: controlsVisible ? fpsLimit : 0, phone, device, active: controlsVisible, diagnostics: controlsVisible && expanded }, '*');
   }
   function selectDevice(next: PreviewDevice) {
     if (next === device) return;

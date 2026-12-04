@@ -12,7 +12,7 @@ import { cancelNavigation, navigateScroll } from '../lib/scrollMotion';
 import { rehypePreviewColors } from '../lib/previewColors';
 import { rehypeTableBadges } from '../lib/tableBadges';
 import { hexOccurrences } from '../lib/hexColor';
-import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
+import IsolatedHtmlCanvas from './HtmlCanvas';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -157,46 +157,10 @@ function useCopy(code: string) {
  * Throttle iframe reloads to 8 per second during continuous typing, without
  * the stop-typing debounce that previously made Flow feel disconnected.
  */
-function HtmlCanvas({ source, embedded = false, scrollRef }: {
-  source: string; embedded?: boolean;
-  scrollRef?: RefObject<HTMLDivElement | null>;
-}) {
-  const [rendered, setRendered] = useState(source);
-  const iframe = useRef<HTMLIFrameElement>(null);
-  const progress = useRef(0);
-  useEffect(() => {
-    // Recreating a large WebGL document during every keystroke resets its GPU
-    // context. Render once after edits settle, without polling 10 MB strings.
-    const delay = source.length > 250_000 ? 1000 : source.length > 60_000 ? 350 : 125;
-    const timer = window.setTimeout(() => setRendered(source), delay);
-    return () => clearTimeout(timer);
-  }, [source]);
+function HtmlCanvas(props: { source: string; embedded?: boolean; scrollRef?: RefObject<HTMLDivElement | null> }) {
   const theme = useContext(ThemeContext);
   const followLight = useContext(HtmlLightContext);
-  const documentHtml = useMemo(() => htmlPreviewDocument(rendered, { forceLight: followLight && theme === 'light' }), [rendered, followLight, theme]);
-  useEffect(() => {
-    const parent = scrollRef?.current;
-    if (!parent) return;
-    const onPosition = (event: Event) => {
-      const { line, total } = (event as PositionEvent).detail;
-      progress.current = Math.max(0, Math.min(1, (line - 1) / Math.max(1, total - 1)));
-      iframe.current?.contentWindow?.postMessage({
-        type: 'flow-html-scroll', progress: progress.current,
-      }, '*');
-    };
-    parent.addEventListener('flow-preview-position', onPosition);
-    parent.dispatchEvent(new Event('flow-preview-ready'));
-    return () => parent.removeEventListener('flow-preview-position', onPosition);
-  }, [scrollRef]);
-  if (!documentHtml) return embedded ? null
-    : <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>;
-  return <div className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
-    <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
-      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" allow={HTML_FRAME_PERMISSIONS} allowFullScreen srcDoc={documentHtml} referrerPolicy="no-referrer"
-      onLoad={() => iframe.current?.contentWindow?.postMessage({
-        type: 'flow-html-scroll', progress: progress.current,
-      }, '*')} />
-  </div>;
+  return <IsolatedHtmlCanvas {...props} theme={theme} followLight={followLight} />;
 }
 function isSvgCode(code: string, language: string) {
   return language.toLowerCase() === 'svg' ||

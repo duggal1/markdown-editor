@@ -105,11 +105,17 @@ async function uploadVersion(
   if (bytes.byteLength > MAX_CLOUD_BYTES) {
     throw new Error('Cloud pages must be 100 MB or smaller (UTF-8).');
   }
-  // The existing single-request API handles small new text shares without
-  // allocating a multipart session. Updates retain the versioned protocol.
-  if (!existing && bytes.byteLength <= 128 * 1024) {
-    const payload = { title: doc.title, language: doc.language, markdown: doc.markdown };
+  // Small creates and edits use the authenticated inline API. Large documents
+  // retain immutable multipart uploads and checksum validation.
+  if (bytes.byteLength <= 128 * 1024) {
+    const payload = { title: doc.title, language: doc.language, markdown: doc.markdown,
+      ...(existing ? { id: existing.id, secret: existing.secret } : {}) };
     if (new Blob([JSON.stringify(payload)]).size <= 280_000) {
+      if (existing) {
+        await send('PUT', payload);
+        onProgress?.(100);
+        return { ...existing, syncedVersion: doc.updatedAt };
+      }
       const created = await send('POST', payload) as { id?: string; secret?: string };
       if (!created || typeof created.id !== 'string' || !ID.test(created.id) ||
           typeof created.secret !== 'string' || !KEY.test(created.secret))
@@ -204,7 +210,7 @@ export function queueSharedSync(doc: FlowDocument) {
       }
     });
   }, currentJob.latest.markdown.length > 20 * 1024 * 1024 ? 30_000
-    : currentJob.latest.markdown.length > 5 * 1024 * 1024 ? 15_000 : 1500);
+    : currentJob.latest.markdown.length > 5 * 1024 * 1024 ? 15_000 : 650);
 }
 export async function revokeCloudShare(documentId: string, record: ShareRecord) {
   const job = jobs.get(documentId);

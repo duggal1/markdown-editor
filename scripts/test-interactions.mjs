@@ -202,7 +202,7 @@ assert.match(main, /applyAccentTheme\(savedAppearance\.accentTheme\)/,
   'Draw and Flow must restore the same palette before mounting.');
 assert.match(app, /setAccentTheme\(parseAccentTheme\(prefs\.accentTheme\)\)/,
   'The editor must restore the chosen accent.');
-assert.match(app, /savePrefs\(\{ theme, accentTheme, diagramStyle, htmlRuntimeControls, htmlFollowLight, mode/,
+assert.match(app, /savePrefs\(\{ theme, accentTheme, diagramStyle, htmlToolkitEnabled: htmlRuntimeControls, htmlFollowLight, mode/,
   'The palette must survive reloads.');
 assert.doesNotMatch(app, /className="accent-theme-trigger"/);
 assert.match(app, /<DialogFrame id="settings-dialog"/);

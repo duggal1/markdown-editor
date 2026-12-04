@@ -1,0 +1,72 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
+
+type PositionEvent = CustomEvent<{ line: number; total: number }>;
+
+export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, theme, followLight = false }: {
+  source: string; embedded?: boolean; theme: 'light' | 'dark'; followLight?: boolean;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const [rendered, setRendered] = useState(source);
+  const [ready, setReady] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const latest = useRef(source);
+  latest.current = source;
+  // A canvas that initializes at zero size may stay blank forever. Wait for
+  // the real viewport rather than requiring a user to reload the page.
+  useLayoutEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    let frame = 0;
+    let observer: ResizeObserver | undefined;
+    let started = false;
+    const check = () => {
+      if (started || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (node.clientWidth < 2 || (!embedded && node.clientHeight < 2)) return;
+        started = true;
+        observer?.disconnect();
+        setRendered(latest.current);
+        setReady(true);
+      });
+    };
+    observer = new ResizeObserver(check);
+    observer.observe(node);
+    check();
+    return () => { observer?.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, [embedded]);
+  const iframe = useRef<HTMLIFrameElement>(null);
+  const progress = useRef(0);
+  useEffect(() => {
+    // Recreating a large WebGL document during every keystroke resets its GPU
+    // context. Render once after edits settle, without polling 10 MB strings.
+    if (!ready || rendered === source) return;
+    const delay = source.length > 250_000 ? 350 : source.length > 60_000 ? 160 : 80;
+    const timer = window.setTimeout(() => setRendered(source), delay);
+    return () => clearTimeout(timer);
+  }, [source, ready, rendered]);
+  const documentHtml = useMemo(() => htmlPreviewDocument(rendered, { forceLight: followLight && theme === 'light' }), [rendered, followLight, theme]);
+  useEffect(() => {
+    const parent = scrollRef?.current;
+    if (!parent) return;
+    const onPosition = (event: Event) => {
+      const { line, total } = (event as PositionEvent).detail;
+      progress.current = Math.max(0, Math.min(1, (line - 1) / Math.max(1, total - 1)));
+      iframe.current?.contentWindow?.postMessage({
+        type: 'flow-html-scroll', progress: progress.current,
+      }, '*');
+    };
+    parent.addEventListener('flow-preview-position', onPosition);
+    parent.dispatchEvent(new Event('flow-preview-ready'));
+    return () => parent.removeEventListener('flow-preview-position', onPosition);
+  }, [scrollRef]);
+  return <div ref={host} className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
+    {!documentHtml && !embedded && <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>}
+    {ready && documentHtml && <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
+      sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" allow={HTML_FRAME_PERMISSIONS} allowFullScreen srcDoc={documentHtml} loading="eager" referrerPolicy="no-referrer"
+      onLoad={() => iframe.current?.contentWindow?.postMessage({
+        type: 'flow-html-scroll', progress: progress.current,
+      }, '*')} />}
+  </div>;
+});

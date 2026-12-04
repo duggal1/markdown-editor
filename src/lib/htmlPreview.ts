@@ -10,6 +10,7 @@ export function looksLikeHtml(source: string): boolean {
     /^\s*<!doctype\s+html(?:\s|>)/i.test(source.slice(0, 200));
 }
 
+// Delegate only game/media capabilities; never grant same-origin access to authored HTML.
 export const HTML_FRAME_PERMISSIONS = 'fullscreen *; autoplay *; picture-in-picture *; gamepad *';
 
 export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight?: boolean };
@@ -20,7 +21,7 @@ export type HtmlPreviewOptions = { runtime?: boolean; route?: string; forceLight
 const CSP = [
   "default-src https: data: blob:",
   "script-src 'unsafe-inline' 'unsafe-eval' https: blob:",
-  "style-src 'unsafe-inline' https:",
+  "style-src 'unsafe-inline' https: blob: data:",
   "connect-src https: wss: blob: data:",
   "img-src https: data: blob:",
   "font-src https: data: blob:",
@@ -44,28 +45,25 @@ const RUNTIME_SCROLLBARS = '<style id="flow-runtime-scrollbars">' + [
   'html[data-flow-tone]::-webkit-scrollbar-track,html[data-flow-tone] body::-webkit-scrollbar-track{background:transparent;}',
 ].join('') + '</style>';
 
-function injectedBridge(route: string, forceLight = false): string {
+function injectedBridge(route: string, forceLight = false, runtime = false): string {
   // Literal JSON protects quoted paths and avoids inserting user input as JS.
   return '<script>' + [
     '(function(){',
     'var currentRoute=' + JSON.stringify(route).replace(/</g, '\\u003c') + ';',
     'window.__FLOW_SITE_ROUTE__=currentRoute;',
-    // No frame interception or metering on the default rendering path.
-    // Install the opt-in limiter only after an explicit nonzero cap. Every
-    // callback belonging to an admitted display frame receives its timestamp.
     'var target=0, frames=0, tick=0, meterHandle=null, installed=false;',
     'var originalFrame=window.requestAnimationFrame, originalCancel=window.cancelAnimationFrame;',
     'var nativeFrame=originalFrame.bind(window),nativeCancel=originalCancel.bind(window);',
-    'var callbacks=new Map(), last=0, seen=-1, admitted=true;',
+    'var callbacks=new Map(), last=-Infinity, seen=-1, admitted=true;',
     'function setCap(value){',
-    ' target=value;last=0;seen=-1;',
+    ' if(target===value)return;target=value;last=-Infinity;seen=-1;',
     ' if(!target||installed)return;installed=true;',
     ' window.requestAnimationFrame=function(callback){',
     '  if(typeof callback!=="function"||!target)return nativeFrame(callback);',
     '  var id=nativeFrame(run);callbacks.set(id,id);return id;',
     '  function run(ts){',
     '   if(!callbacks.has(id))return;',
-    '   if(ts!==seen){seen=ts;admitted=!target||!last||ts-last>=1000/target-0.8;if(admitted)last=ts;}',
+    '   if(ts!==seen){seen=ts;admitted=!target||ts-last>=1000/target-0.8;if(admitted)last=ts;}',
     '   if(target&&!admitted){callbacks.set(id,nativeFrame(run));return;}',
     '   callbacks.delete(id);callback(ts);',
     '  }',
@@ -182,7 +180,7 @@ function injectedBridge(route: string, forceLight = false): string {
     '  scrollTo(0,Math.max(0,root.scrollHeight-innerHeight)*progress);',
     ' }',
     ' if(e.data.type==="flow-runtime-settings"){',
-    '  var fps=Number(e.data.fps);setCap([30,60,120].includes(fps)?fps:0);setMeter(e.data.diagnostics===true);',
+    '  var fps=Number(e.data.fps);if(' + JSON.stringify(runtime) + '){setCap(e.data.active!==false&&[30,60,120].includes(fps)?fps:0);setMeter(e.data.diagnostics===true);}',
     '  if(document.documentElement.dataset)document.documentElement.dataset.flowPhone=e.data.phone===true||e.data.device==="tablet"?"true":"false";',
     ' }',
     ' if(e.data.type==="flow-runtime-popstate"){',
@@ -198,7 +196,6 @@ function injectedBridge(route: string, forceLight = false): string {
     '})();',
   ].join('') + '</script>';
 }
-
 
 // Only replace explicitly requested native video/audio controls. Do not touch
 // authored players, canvases, GIF images, codecs or the browser media pipeline.
@@ -271,14 +268,15 @@ export function htmlPreviewDocument(source: string, options: HtmlPreviewOptions 
   if (!looksLikeHtml(source)) return null;
   const csp = '<meta http-equiv="Content-Security-Policy" content="' + CSP.replace(/"/g, '&quot;') + '">';
   const lightStyle = options.forceLight ? '<style id="flow-light-preview">html[data-flow-light="true"]{filter:invert(1) hue-rotate(180deg)!important;color-scheme:dark;}html[data-flow-light="true"] :is(img,video,canvas,picture > img){filter:invert(1) hue-rotate(180deg)!important;}</style>' : '';
-  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight) + MEDIA_CONTROLS;
+  const injected = csp + lightStyle + (options.runtime ? RUNTIME_SCROLLBARS : '') + injectedBridge(options.route || '/', options.forceLight, options.runtime) + MEDIA_CONTROLS;
   // Inject before user-authored scripts. Do not parse/serialize 10 MB of HTML.
   const prefix = source.slice(0, 12_000);
-  // Ignore comments and never scan a huge body for a fake <head> in JS.
-  const opening = /<!--[\s\S]*?(?:-->|$)|<head\b[^>]*>|<html\b[^>]*>|<(?:body|script|style|main|div)\b[^>]*>/gi;
+  // Stop at the first authored element other than html/head; do not mistake
+  // a shader, JS string or comment containing "<head>" for the document head.
+  const opening = /<!--[\s\S]*?(?:-->|$)|<!doctype\b[^>]*>|<[a-z][\w:-]*\b[^>]*>/gi;
   let htmlEnd = 0;
   for (const match of prefix.matchAll(opening)) {
-    if (match[0].startsWith('<!--')) continue;
+    if (/^<!--|^<!doctype/i.test(match[0])) continue;
     const end = match.index! + match[0].length;
     if (/^<head\b/i.test(match[0])) return source.slice(0, end) + injected + source.slice(end);
     if (/^<html\b/i.test(match[0])) { htmlEnd = end; continue; }

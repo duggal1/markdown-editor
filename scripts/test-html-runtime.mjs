@@ -74,6 +74,13 @@ assert.equal((await mockRequest('POST', { html: '' })).status, 413,
   'Empty inline publishing must fail.');
 assert.equal((await mockRequest('POST', { html: 'x'.repeat(256 * 1024 + 1) })).status, 413,
   'Oversized inline requests must use the existing chunked upload path.');
+const nextQuickHtml = quickHtml.replace('Ready', 'Updated');
+assert.equal((await mockRequest('PUT', { id: quick.body.id, secret: 'invalid', action: 'inline', html: nextQuickHtml })).status, 403);
+assert.equal((await mockRequest('PUT', { id: quick.body.id, secret: quick.body.secret, action: 'inline', html: '' })).status, 413);
+const quickUpdate = await mockRequest('PUT', { id: quick.body.id, secret: quick.body.secret, action: 'inline', html: nextQuickHtml });
+assert.equal(quickUpdate.status, 200);
+assert.notEqual(quickUpdate.body.version, quick.body.version);
+assert.equal((await mockRequest('GET', {}, { id: quick.body.id, raw: '1' })).html, nextQuickHtml);
 assert.equal((await mockRequest('DELETE', { id: quick.body.id, secret: quick.body.secret })).status, 200);
 
 const created = await mockRequest('POST');
@@ -252,32 +259,54 @@ assert.match(player, /setFrameRoute\(currentRoute\(\)\);\s*setDevice\(next\)/);
 assert.match(player, /label="Orientation"/);
 assert.match(player, /name="tablet"/);
 
-// The default path preserves the original native functions and never samples
-// display frames. A capped frame admits all callbacks with its timestamp.
-const queue=new Map();let sequence=0;const callbacks=[];
-const request=function(cb){queue.set(++sequence,cb);return sequence;};
-const cancel=function(id){queue.delete(id);};
-const schedulerSource=htmlSource.slice(htmlSource.indexOf("    'var target=0"),htmlSource.indexOf("    // Read computed page colors"));
-const schedulerStrings=schedulerSource.split('\n').filter(line=>line.trim().startsWith("'")).map(line=>line.trim().slice(1,-2)).join('\n');
-const clock={requestAnimationFrame:request,cancelAnimationFrame:cancel};
-const control=runInNewContext(schedulerStrings+'\n({setCap,setMeter})',{window:clock,performance:{now:()=>0},parent:{postMessage(){}}});
-assert.equal(clock.requestAnimationFrame,request);
-assert.equal(queue.size,0);
-control.setCap(30);
-function flushFrame(ts){const batch=[...queue.entries()];for(const [id,cb] of batch){if(queue.delete(id))cb(ts);}}
-clock.requestAnimationFrame(ts=>callbacks.push(['a',ts]));
-clock.requestAnimationFrame(ts=>callbacks.push(['b',ts]));
-flushFrame(100);
-assert.deepEqual(callbacks,[['a',100],['b',100]]);
-clock.requestAnimationFrame(ts=>callbacks.push(['c',ts]));
-const cancelled=clock.requestAnimationFrame(()=>{throw Error('cancel failed')});
-flushFrame(116);
-clock.cancelAnimationFrame(cancelled);
-flushFrame(134);
-assert.deepEqual(callbacks,[['a',100],['b',100],['c',134]]);
-control.setCap(0);
-clock.requestAnimationFrame(ts=>callbacks.push(['d',ts]));
-flushFrame(150);
-assert.equal(callbacks.at(-1)[0],'d');
-control.setMeter(true);assert.equal(queue.size,1);
-control.setMeter(false);assert.equal(queue.size,0);
+
+// GPU/game runtime contract: preserve isolation, native canvas APIs and assets.
+const { HTML_FRAME_PERMISSIONS } = mod.exports;
+for (const feature of ['fullscreen', 'autoplay', 'picture-in-picture', 'gamepad']) {
+  assert.ok(HTML_FRAME_PERMISSIONS.includes(feature + ' *'));
+}
+const inlineCanvas = readFileSync(new URL('../src/components/HtmlCanvas.tsx', import.meta.url), 'utf8');
+for (const frame of [player, inlineCanvas]) {
+  assert.match(frame, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
+  assert.doesNotMatch(frame, /allow-same-origin/);
+}
+for (const directive of ['connect-src https: wss: blob: data:', 'font-src https: data: blob:', 'style-src ']) {
+  assert.ok(transformed.includes(directive));
+  assert.ok(apiSource.includes(directive));
+}
+const authored = '<!doctype html><html><body><script>const fake = "<head>";</script><canvas></canvas></body></html>';
+const isolated = htmlPreviewDocument(authored, { runtime: true });
+assert.ok(isolated.indexOf('Content-Security-Policy') < isolated.indexOf('const fake'));
+assert.ok(isolated.includes('<script>const fake = "<head>";</script>'));
+assert.doesNotMatch(isolated, /GPUCanvasContext\.prototype|HTMLCanvasElement\.prototype|WebGLRenderingContext\.prototype/);
+const queue = new Map();
+let sequence = 0;
+const calls = [];
+const request = cb => { queue.set(++sequence, cb); return sequence; };
+const cancel = id => queue.delete(id);
+const clock = { requestAnimationFrame: request, cancelAnimationFrame: cancel };
+const schedulerSource = htmlSource.slice(htmlSource.indexOf("    'var target=0"), htmlSource.indexOf("    // Read computed page colors"));
+const schedulerStrings = schedulerSource.split('\n').filter(line => line.trim().startsWith("'")).map(line => line.trim().slice(1, -2)).join('\n');
+const scheduler = runInNewContext(schedulerStrings + '\n({setCap,setMeter})', { window: clock, performance: { now: () => 0 }, parent: { postMessage() {} } });
+assert.equal(clock.requestAnimationFrame, request);
+assert.equal(queue.size, 0);
+function flushGameFrame(ts) { for (const [id, cb] of [...queue]) if (queue.delete(id)) cb(ts); }
+scheduler.setCap(30);
+clock.requestAnimationFrame(ts => calls.push(['a', ts]));
+clock.requestAnimationFrame(ts => calls.push(['b', ts]));
+flushGameFrame(0);
+assert.deepEqual(calls, [['a', 0], ['b', 0]]);
+clock.requestAnimationFrame(ts => calls.push(['c', ts]));
+const canceled = clock.requestAnimationFrame(() => { throw Error('Cancelled callback ran'); });
+flushGameFrame(16);
+clock.cancelAnimationFrame(canceled);
+flushGameFrame(34);
+assert.deepEqual(calls, [['a', 0], ['b', 0], ['c', 34]]);
+scheduler.setCap(0);
+clock.requestAnimationFrame(ts => calls.push(['d', ts]));
+flushGameFrame(50);
+assert.equal(calls.at(-1)[0], 'd');
+scheduler.setMeter(true);
+assert.equal(queue.size, 1);
+scheduler.setMeter(false);
+assert.equal(queue.size, 0);

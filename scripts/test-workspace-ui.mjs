@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { runInNewContext } from 'node:vm';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const tree = read('src/components/WorkspaceTree.tsx');
@@ -184,11 +185,18 @@ assert.match(tree, /writeClosedTree\(next\);\s*setClosed\(next\)/);
 assert.match(tree, /if \(!reveal \|\| lastReveal\.current === reveal\) return/);
 assert.doesNotMatch(tree, /\}, \[activeId(?:, byId)?\]\)/);
 assert.match(app, /setActiveId\(first\.id\);\s*setWorkspaceId/);
-assert.match(app, /setActiveId\(id\);\s*setTreeReveal\(\{ id \}\)/);
+assert.match(app, /setActiveId\(id\);\s*if \(reveal && previous !== id\) setTreeReveal\(\{ id \}\)/);
+assert.match(tree, /onRevealHandled\(reveal\)/);
 assert.match(app, /reveal=\{treeReveal\}/);
 console.log('Persistent workspace, folder and subpage disclosure passed.');
 
-assert.match(app, /const \[selectedFolderId, setSelectedFolderId\] = useState<string \| null>\(null\)/);
+assert.match(app, /const \[selectedFolderId, setFolderSelectionState\] = useState<string \| null>\(null\)/);
+assert.match(app, /selectedFolderRef\.current = next/);
+assert.match(app, /localStorage\.setItem\('flow\.tree\.selection\.v1'/);
+assert.match(app, /localStorage\.getItem\('flow\.tree\.selection\.v1'/);
+assert.match(app, /const selected = selectedFolderRef\.current/);
+assert.match(app, /if \(selected !== null && !folder\) \{/);
+assert.match(tree, /onSelectFolder\(folder\.id\); expand\(folder\.id\)/);
 assert.match(app, /makeDocument\(folder\?\.workspaceId \|\| workspaceId, folder\?\.id\)/);
 assert.match(app, /className="private-new-page" onClick=\{createPageInSelection\}/);
 assert.match(tree, /onClick=\{onNewPageInSelection\}/);
@@ -218,16 +226,24 @@ assert.match(persistence, /if \(recovery === 'blocking'\) \{\s*try \{\s*const cl
 assert.match(persistence, /recoverMissing: recovery === 'background'/);
 assert.match(persistence, /if \(request.result \|\| !canRecoverBackupEntry\(\{ kind, id: value.id \}\)\) return;/);
 assert.match(persistence, /store.add\(value\)/, 'Background restore cannot overwrite a newer local record');
-assert.match(app, /requestAnimationFrame\(\(\) => \{[\s\S]*?recoverMissingBackup\(/);
+assert.match(app, /syncTimer = window\.setTimeout\(\(\) => \{[\s\S]*?recoverMissingBackup\(/);
 assert.match(app, /if \(!alive\) return;\s*if \(recovered.workspaces.length\)/);
 assert.match(app, /recovered.documents.filter\(doc => !live.current.has\(doc.id\)\)/);
 console.log('Local-first startup and non-destructive background recovery policy passed.');
 
-assert.match(app, /const normalized = normalizeStartupDocument\(selected\)/);
-assert.match(app, /const restored = data\.documents\.map\(doc => doc\.id === selected\.id \? normalized : doc\)/);
-assert.match(app, /const deadline = performance\.now\(\) \+ 6/);
+assert.doesNotMatch(app, /normalizeStartupDocument\(selected\)/);
+assert.match(app, /const restored = data\.documents;/);
+assert.match(persistence, /store\.getAll\(after === undefined \? undefined : IDBKeyRange\.lowerBound\(after, true\), batchSize\)/);
+assert.match(app, /setStartupSlow\(true\)/);
+assert.match(app, /loadWorkspaceHead\(\)\.then\(head =>/);
+assert.match(app, /applyInitial\(head\);[\s\S]*?requestAnimationFrame\([\s\S]*?loadWorkspace\(\)\.then\(data => finishCatalog\(data, true\)\)/);
+assert.match(app, /for \(const \[id, doc\] of live\.current\) merged\.set\(id, doc\)/);
+assert.match(app, /if \(!catalogReady\) return;\s*const eligible/);
 assert.match(app, /startupPending\.current\.delete\(id\)\) \{/);
-assert.match(app, /if \(startupPending\.current\.size\) maintenanceTimer = window\.setTimeout\(repairInactive, 32\)/);
+assert.doesNotMatch(app, /repairInactive/);
+assert.match(app, /type: 'index-batch', documents/);
+assert.match(app, /event\.data\.type === 'indexed'/);
+assert.match(app, /<div inert=\{!catalogReady\}/);
 
 const kindJs = ts.transpileModule(read('src/lib/fileKind.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const { fileKind } = await import('data:text/javascript;base64,' + Buffer.from(kindJs).toString('base64'));
@@ -242,3 +258,59 @@ assert.match(tree,/data: \{ docId: doc\.id \}/);
 assert.match(tree,/setTimeout\(\(\) => expand\(hoverTarget\), 420\)/);
 assert.match(tree,/pinned active=\{/);
 console.log('File-kind routing and responsive drag target guards passed.');
+
+ 
+// Exercise the actual fast launch implementation with an instrumented IDB
+// transaction. Hundreds of inactive bodies must never be read on this path.
+const launchModule = { exports: {} };
+const launchStorage = new Map();
+const launchReads = [];
+const launchDocs = Array.from({length: 1000}, (_, i) => ({
+  id: 'doc-' + i, workspaceId: 'w', title: 'Page ' + i, titleAuto: false,
+  markdown: 'body-' + i, createdAt: i + 1, updatedAt: i + 1
+}));
+let explicit = false;
+const fakeDatabase = {
+  transaction() {
+    const tx = { objectStore(name) {
+      return {
+        getAll() {
+          launchReads.push(name + ':getAll');
+          if (name === 'documents') throw Error('Inactive bodies read at launch');
+          return { result: name === 'workspaces' ? [{id:'w',name:'Workspace',createdAt:1}] : [] };
+        },
+        get(id) {
+          launchReads.push(name + ':get:' + id);
+          return { result: launchDocs.find(d => d.id === id) };
+        }
+      };
+    }};
+    queueMicrotask(() => tx.oncomplete());
+    return tx;
+  }
+};
+const launchJs = ts.transpileModule(persistence, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+runInNewContext(launchJs, {
+  module: launchModule, exports: launchModule.exports,
+  require: name => name === './backup' ? { explicitBackupRecovery: () => explicit } : {},
+  indexedDB: { open() { const req = {result: fakeDatabase}; queueMicrotask(() => req.onsuccess()); return req; } },
+  localStorage: { getItem: k => launchStorage.get(k) ?? null },
+});
+const { loadWorkspaceHead } = launchModule.exports;
+launchStorage.set('flow.preferences.v1', JSON.stringify({ activeDocumentId: 'doc-731' }));
+const head = await loadWorkspaceHead();
+assert.equal(head.documents.length, 1);
+assert.equal(head.documents[0].markdown, 'body-731');
+assert.equal(launchReads.filter(r => r.startsWith('documents:')).join(','), 'documents:get:doc-731');
+launchStorage.set('flow.recovery.document.v2.doc-731', JSON.stringify({ ...launchDocs[731], markdown:'unsaved newer edit',updatedAt:99999 }));
+assert.equal((await loadWorkspaceHead()).documents[0].markdown, 'unsaved newer edit');
+explicit = true;
+const beforeExplicit = launchReads.length;
+assert.equal(await loadWorkspaceHead(), null);
+assert.equal(launchReads.length, beforeExplicit, 'Explicit recovery must bypass fast launch');
+explicit = false;
+launchStorage.set('flow.preferences.v1', JSON.stringify({ activeDocumentId: 'missing' }));
+assert.equal(await loadWorkspaceHead(), null);
+console.log('Active-first launch: exact single-body read, newer crash recovery, explicit restore and missing-page fallback passed.');

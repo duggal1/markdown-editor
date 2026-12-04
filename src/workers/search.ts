@@ -3,6 +3,8 @@ import { documentDigest, readDerivedTerms, storeDerivedTerms, forgetDerivedTerms
 
 type Incoming =
   | { type: 'index'; documents: SearchDocument[] }
+  | { type: 'index-start'; ids: string[] }
+  | { type: 'index-batch'; documents: SearchDocument[] }
   | { type: 'upsert'; document: SearchDocument }
   | { type: 'remove'; id: string }
   | { type: 'cancel' }
@@ -53,6 +55,22 @@ async function rebuild(documents: SearchDocument[]) {
 self.onmessage = (event: MessageEvent<Incoming>) => {
   const message = event.data;
   if (message.type === 'index') { void rebuild(message.documents); }
+  else if (message.type === 'index-start') {
+    generation++;
+    changed.clear();
+    index.reset([]);
+    const ids = new Set(message.ids);
+    cacheWrite(() => pruneDerivedTerms(ids));
+  } else if (message.type === 'index-batch') {
+    const epoch = generation;
+    // Acknowledge only after this batch completes; the producer therefore
+    // never queues the entire workspace worth of cloned bodies in memory.
+    void Promise.all(message.documents.map(doc => populate(doc, epoch))).then(() => {
+      if (epoch === generation) refresh();
+    }).catch(error => { console.warn('Flow search batch failed', error); }).finally(() => {
+      if (epoch === generation) self.postMessage({ type: 'indexed' });
+    });
+  }
   else if (message.type === 'upsert') {
     changed.add(message.document.id);
     index.upsert(message.document);
