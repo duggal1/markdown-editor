@@ -319,12 +319,10 @@ export default function App() {
       const prefs = readPrefs();
       const selected = data.documents.find(doc => doc.id === prefs.activeDocumentId) || data.documents[0];
       // Do not run legacy content rewriting on the critical startup path.
-      const normalized = selected;
-      if (normalized !== selected) void saveDoc(normalized).catch(() => { if (alive) setNotice('Could not save recovered Markdown structure.'); });
-      const restored = data.documents.map(doc => doc.id === selected.id ? normalized : doc);
+      const restored = data.documents;
       startupPending.current = new Set(restored.filter(doc => doc.id !== selected.id).map(doc => doc.id));
       live.current = new Map(restored.map(doc => [doc.id, doc]));
-      const first = normalized;
+      const first = selected;
       const chosenWorkspace = data.workspaces.find(ws => ws.id === prefs.activeWorkspaceId) ||
         data.workspaces.find(ws => ws.id === first.workspaceId) || data.workspaces[0];
       const restoredMode = readPageMode(first.id, prefs.mode === 'preview' || prefs.mode === 'split' ? prefs.mode : 'write');
@@ -686,7 +684,7 @@ export default function App() {
     if (updated) setDocs(items => items.map(doc => doc.id === id ? updated : doc));
   }, [onEditorChange, flush]);
 
-  const selectDocument = useCallback((id: string) => {
+  const selectDocument = useCallback((id: string, reveal = true) => {
     let doc = live.current.get(id);
     if (!doc) return;
     if (startupPending.current.delete(id)) {
@@ -704,7 +702,7 @@ export default function App() {
     if (previewTimer.current !== null) { clearTimeout(previewTimer.current); previewTimer.current = null; }
     if (previewFrame.current !== null) { cancelAnimationFrame(previewFrame.current); previewFrame.current = null; }
     setActiveId(id);
-    if (previous !== id) setTreeReveal({ id });
+    if (reveal && previous !== id) setTreeReveal({ id });
     cancelHeadingMotion();
     targetLine.current = null;
     lastSyncLine.current = -1;
@@ -712,7 +710,7 @@ export default function App() {
     modeRestore.current = null;
     if (previewScrollRef.current) previewScrollRef.current.scrollTop = 0;
     setWorkspaceId(doc.workspaceId);
-    setSelectedFolderId(doc.folderId || null);
+    if (reveal) setSelectedFolderId(doc.folderId || null);
     setDocs(current => {
       // Most visits do not edit anything. Avoid allocating an entire new array
       // in that case, while still reconciling any late editor cleanup or save.
@@ -838,7 +836,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     workerRef.current?.postMessage({ type: 'remove', id: doc.id });
     setDocs(remaining);
     setRecentIds(ids => ids.filter(id => id !== doc.id));
-    if (wasActive && remaining.length) selectDocument(remaining[0].id);
+    if (wasActive && remaining.length) selectDocument(remaining[0].id, false);
     try {
       // Parallelize independent cloud revocations, but do not pretend a
       // deleted local document has revoked public links until both succeed.
@@ -1020,7 +1018,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     setDocs(otherDocs);
     setRecentIds(ids => ids.filter(docId => live.current.has(docId)));
     if (previousActive && !live.current.has(previousActive)) {
-      if (otherDocs.length) selectDocument(otherDocs[0].id);
+      if (otherDocs.length) selectDocument(otherDocs[0].id, false);
       else setActiveId('');
     } else if (workspaceId === id) setWorkspaceId(remainingWorkspaces[0].id);
 
@@ -1751,6 +1749,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         <WorkspaceTree
           workspaces={workspaces} documents={matching} allDocuments={docs} folders={folders} newFolderId={newFolderId}
           activeId={activeId} activeWorkspaceId={workspaceId} selectedFolderId={folders.some(folder => folder.id === selectedFolderId) ? selectedFolderId : null} reveal={treeReveal}
+          onRevealHandled={request => setTreeReveal(current => current === request ? null : current)}
           search={query} searchHits={searchResults} searchPending={searchPending}
           {...treeActions}
         />
