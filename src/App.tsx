@@ -151,6 +151,7 @@ function normalizeStartupDocument(original: FlowDocument): FlowDocument {
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
+  const [startupSlow, setStartupSlow] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [newFolderId, setNewFolderId] = useState<string | null>(null);
@@ -162,7 +163,14 @@ export default function App() {
   const activeIdRef = useRef('');
   const [workspaceId, setWorkspaceId] = useState('');
   // Local creation context is separate from the storage workspace and open page.
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [selectedFolderId, setFolderSelectionState] = useState<string | null>(null);
+  const selectedFolderRef = useRef<string | null>(null);
+  const setSelectedFolderId = useCallback((id: string | null | ((current: string | null) => string | null)) => {
+    const next = typeof id === 'function' ? id(selectedFolderRef.current) : id;
+    selectedFolderRef.current = next;
+    setFolderSelectionState(next);
+    try { localStorage.setItem('flow.tree.selection.v1', JSON.stringify(next)); } catch { /* In-memory selection remains authoritative. */ }
+  }, []);
   const [theme, setTheme] = useState<Theme>('dark');
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => parseAccentTheme(readPrefs().accentTheme));
   const [diagramStyle, setDiagramStyle] = useState<'sketch' | 'clean'>(() => readPrefs().diagramStyle === 'clean' ? 'clean' : 'sketch');
@@ -275,6 +283,7 @@ export default function App() {
     let startupFrame = 0;
     let startupTimer = 0;
     let maintenanceTimer = 0;
+    const slowTimer = window.setTimeout(() => { if (alive) setStartupSlow(true); }, 12000);
     const repairInactive = () => {
       if (!alive) return;
       const deadline = performance.now() + 6;
@@ -309,12 +318,11 @@ export default function App() {
       if (!alive) return;
       const prefs = readPrefs();
       const selected = data.documents.find(doc => doc.id === prefs.activeDocumentId) || data.documents[0];
-      const normalized = normalizeStartupDocument(selected);
-      if (normalized !== selected) void saveDoc(normalized).catch(() => { if (alive) setNotice('Could not save recovered Markdown structure.'); });
-      const restored = data.documents.map(doc => doc.id === selected.id ? normalized : doc);
+      // Do not run legacy content rewriting on the critical startup path.
+      const restored = data.documents;
       startupPending.current = new Set(restored.filter(doc => doc.id !== selected.id).map(doc => doc.id));
       live.current = new Map(restored.map(doc => [doc.id, doc]));
-      const first = normalized;
+      const first = selected;
       const chosenWorkspace = data.workspaces.find(ws => ws.id === prefs.activeWorkspaceId) ||
         data.workspaces.find(ws => ws.id === first.workspaceId) || data.workspaces[0];
       const restoredMode = readPageMode(first.id, prefs.mode === 'preview' || prefs.mode === 'split' ? prefs.mode : 'write');
@@ -331,7 +339,15 @@ export default function App() {
       activeIdRef.current = first.id;
       setActiveId(first.id);
       setWorkspaceId(chosenWorkspace.id);
-      setSelectedFolderId(first.folderId || null);
+      let restoredFolder = first.folderId || null;
+      try {
+        const raw = localStorage.getItem('flow.tree.selection.v1');
+        if (raw !== null) {
+          const saved: unknown = JSON.parse(raw);
+          if (saved === null || typeof saved === 'string' && data.folders.some(folder => folder.id === saved)) restoredFolder = saved;
+        }
+      } catch { /* Fall back to the active page's folder. */ }
+      setSelectedFolderId(restoredFolder);
       setRecentIds(restoreRecent(prefs.recentIds, restored));
       setTheme(prefs.theme === 'dark' || prefs.theme === 'light' ? prefs.theme
         : 'dark');
@@ -380,10 +396,12 @@ export default function App() {
            }
         }, 0);
       });
+      clearTimeout(slowTimer);
       setLoaded(true);
-    }).catch(() => { if (alive) { setSaveState('error'); setNotice('Workspace could not be recovered. Existing data was not changed. Reload to retry.'); } });
+    }).catch(() => { clearTimeout(slowTimer); if (alive) { setSaveState('error'); setNotice('Workspace could not be recovered. Existing data was not changed. Reload to retry.'); } });
     return () => {
       alive = false;
+      clearTimeout(slowTimer);
       cancelAnimationFrame(startupFrame);
       clearTimeout(startupTimer);
       clearTimeout(maintenanceTimer);
@@ -666,7 +684,7 @@ export default function App() {
     if (updated) setDocs(items => items.map(doc => doc.id === id ? updated : doc));
   }, [onEditorChange, flush]);
 
-  const selectDocument = useCallback((id: string) => {
+  const selectDocument = useCallback((id: string, reveal = true) => {
     let doc = live.current.get(id);
     if (!doc) return;
     if (startupPending.current.delete(id)) {
@@ -684,7 +702,7 @@ export default function App() {
     if (previewTimer.current !== null) { clearTimeout(previewTimer.current); previewTimer.current = null; }
     if (previewFrame.current !== null) { cancelAnimationFrame(previewFrame.current); previewFrame.current = null; }
     setActiveId(id);
-    setTreeReveal({ id });
+    if (reveal && previous !== id) setTreeReveal({ id });
     cancelHeadingMotion();
     targetLine.current = null;
     lastSyncLine.current = -1;
@@ -692,7 +710,7 @@ export default function App() {
     modeRestore.current = null;
     if (previewScrollRef.current) previewScrollRef.current.scrollTop = 0;
     setWorkspaceId(doc.workspaceId);
-    setSelectedFolderId(doc.folderId || null);
+    if (reveal) setSelectedFolderId(doc.folderId || null);
     setDocs(current => {
       // Most visits do not edit anything. Avoid allocating an entire new array
       // in that case, while still reconciling any late editor cleanup or save.
@@ -775,7 +793,12 @@ export default function App() {
   }, [selectDocument, workspaceId, workspaces]);
 
   function createPageInSelection() {
-    const folder = folders.find(item => item.id === selectedFolderId);
+    const selected = selectedFolderRef.current;
+    const folder = folders.find(item => item.id === selected);
+    if (selected !== null && !folder) {
+      setNotice('The selected folder is unavailable. Select another folder or workspace.');
+      return;
+    }
     makeDocument(folder?.workspaceId || workspaceId, folder?.id);
   }
 
@@ -813,7 +836,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     workerRef.current?.postMessage({ type: 'remove', id: doc.id });
     setDocs(remaining);
     setRecentIds(ids => ids.filter(id => id !== doc.id));
-    if (wasActive && remaining.length) selectDocument(remaining[0].id);
+    if (wasActive && remaining.length) selectDocument(remaining[0].id, false);
     try {
       // Parallelize independent cloud revocations, but do not pretend a
       // deleted local document has revoked public links until both succeed.
@@ -910,6 +933,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         live.current.set(doc.id, updated);
       }
       await removeFolder(id);
+      if (selectedFolderRef.current === id) setSelectedFolderId(null);
       setFolders(items => items.filter(item => item.id !== id));
       setDocs(items => items.map(doc => live.current.get(doc.id) || doc));
     } catch { setNotice('Folder could not be removed. Your documents were kept.'); }
@@ -994,7 +1018,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     setDocs(otherDocs);
     setRecentIds(ids => ids.filter(docId => live.current.has(docId)));
     if (previousActive && !live.current.has(previousActive)) {
-      if (otherDocs.length) selectDocument(otherDocs[0].id);
+      if (otherDocs.length) selectDocument(otherDocs[0].id, false);
       else setActiveId('');
     } else if (workspaceId === id) setWorkspaceId(remainingWorkspaces[0].id);
 
@@ -1692,7 +1716,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
     onMovePage: movePage, onDeleteFolder: id => { void eraseFolder(id); },
     onDeleteDocument: id => { if (live.current.has(id)) void deleteTarget({ kind: 'document', id }); },
   });
-  if (!loaded) return saveState === 'error' ? <main className="boot" role="alert"><FlowMark size={30} /><span>Workspace could not be opened. Reload to retry.</span></main> : <BootShell />;
+  if (!loaded) return saveState === 'error' || startupSlow ? <main className="boot" role="alert"><FlowMark size={30} /><span>{saveState === 'error' ? 'Workspace could not be opened. Existing data was not changed.' : 'Opening your workspace is taking longer than expected. Your saved data has not been cleared.'}</span><button type="button" onClick={() => window.location.reload()}>Reload</button></main> : <BootShell />;
   return <div className="flow-shell private-workspace" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
     <motion.aside className={'sidebar' + (sidebarOpen ? ' is-open' : '')}
       initial={false} animate={{ width: sidebarOpen ? 232 : 0 }}
@@ -1725,6 +1749,7 @@ async function eraseDocument(doc: FlowDocument, automatic = false) {
         <WorkspaceTree
           workspaces={workspaces} documents={matching} allDocuments={docs} folders={folders} newFolderId={newFolderId}
           activeId={activeId} activeWorkspaceId={workspaceId} selectedFolderId={folders.some(folder => folder.id === selectedFolderId) ? selectedFolderId : null} reveal={treeReveal}
+          onRevealHandled={request => setTreeReveal(current => current === request ? null : current)}
           search={query} searchHits={searchResults} searchPending={searchPending}
           {...treeActions}
         />

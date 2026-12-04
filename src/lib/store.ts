@@ -63,10 +63,22 @@ async function readWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
     const tx = db.transaction(['workspaces', 'folders', 'documents'], 'readonly');
     const workspaces = tx.objectStore('workspaces').getAll();
     const folders = tx.objectStore('folders').getAll();
-    const documents = tx.objectStore('documents').getAll();
+    // Bound each structured-clone response rather than materializing a second
+    // giant browser-side array of document bodies in one getAll request.
+    const store = tx.objectStore('documents');
+    const documents: FlowDocument[] = [];
+    const batchSize = 16;
+    const readBatch = (after?: IDBValidKey) => {
+      const request = store.getAll(after === undefined ? undefined : IDBKeyRange.lowerBound(after, true), batchSize);
+      request.onsuccess = () => {
+        const batch = request.result as FlowDocument[];
+        for (const doc of batch) { documents.push(doc); committedDocuments.add(doc); }
+        if (batch.length === batchSize) readBatch(batch[batch.length - 1].id);
+      };
+    };
+    readBatch();
     tx.oncomplete = () => {
-      for (const doc of documents.result) committedDocuments.add(doc);
-      resolve({ workspaces: workspaces.result, folders: folders.result, documents: documents.result });
+      resolve({ workspaces: workspaces.result, folders: folders.result, documents });
     };
     tx.onerror = () => reject(tx.error || Error('Workspace read failed'));
     tx.onabort = () => reject(tx.error || Error('Workspace read aborted'));
