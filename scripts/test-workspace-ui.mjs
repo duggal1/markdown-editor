@@ -226,7 +226,7 @@ assert.match(persistence, /if \(recovery === 'blocking'\) \{\s*try \{\s*const cl
 assert.match(persistence, /recoverMissing: recovery === 'background'/);
 assert.match(persistence, /if \(request.result \|\| !canRecoverBackupEntry\(\{ kind, id: value.id \}\)\) return;/);
 assert.match(persistence, /store.add\(value\)/, 'Background restore cannot overwrite a newer local record');
-assert.match(app, /requestAnimationFrame\(\(\) => \{[\s\S]*?recoverMissingBackup\(/);
+assert.match(app, /syncTimer = window\.setTimeout\(\(\) => \{[\s\S]*?recoverMissingBackup\(/);
 assert.match(app, /if \(!alive\) return;\s*if \(recovered.workspaces.length\)/);
 assert.match(app, /recovered.documents.filter\(doc => !live.current.has\(doc.id\)\)/);
 console.log('Local-first startup and non-destructive background recovery policy passed.');
