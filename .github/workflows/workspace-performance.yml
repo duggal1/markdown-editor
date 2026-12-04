@@ -1,0 +1,41 @@
+name: Workspace browser performance
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/benchmark-browser.mjs'
+      - '.github/workflows/workspace-performance.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund && npm run build
+        working-directory: baseline
+      - run: npm install --no-audit --no-fund && npm run build
+        working-directory: candidate
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.57.0
+        working-directory: candidate
+      - run: npx playwright install --with-deps chromium
+        working-directory: candidate
+      - run: node scripts/benchmark-browser.mjs ../baseline/dist dist 3 300 100000
+        working-directory: candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-performance
+          path: candidate/test-artifacts/browser-performance.json
+          if-no-files-found: ignore
+          retention-days: 7
