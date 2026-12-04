@@ -167,6 +167,18 @@ assert.ok(!htmlPreviewDocument('<html></html>', { route: '/</script><script>bad(
 
 const player = readFileSync(new URL('../src/components/HtmlPlayPage.tsx', import.meta.url), 'utf8');
 const phone = readFileSync(new URL('../src/components/IPhoneFrame.tsx', import.meta.url), 'utf8');
+assert.match(player, /readPrefs\(\)\.htmlToolkitEnabled === true/);
+assert.match(player, /<span>HTML toolkit<\/span>/);
+assert.match(player, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
+assert.match(transformed, /function setCap/);
+assert.match(transformed, /function setMeter/);
+assert.match(transformed, /flow-media-controls/);
+assert.match(transformed, /media\.controls=false/);
+assert.match(transformed, /worker-src https: blob:/);
+for (const script of transformed.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  // Parse both injected scripts without executing the large fixture.
+  new (await import('node:vm')).Script(script[1]);
+}
 for (const pair of ['<IPhoneFrame', 'width: 306, height: 623',
   'width: 340 * phoneScale, height: 700 * phoneScale',
   'setControlsVisible(current => !current)']) {

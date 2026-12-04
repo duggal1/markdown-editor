@@ -189,7 +189,7 @@ assert.match(runtimeRules, /--glass-option-selected: rgba\(0,0,0,\.33\)/);
 assert.match(runtimeRules, /--glass-option-hover: rgba\(255,255,255,\.30\)/);
 assert.match(runtimeRules, /--glass-option-selected: rgba\(255,255,255,\.41\)/);
 assert.match(runtimeRules, /\.html-runtime-option\[aria-selected='true'\] \{[\s\S]*?background: var\(--glass-option-selected\);/);
-assert.match(runtime, /type: 'flow-runtime-settings', fps: fpsLimit, phone/,
+assert.match(runtime, /type: 'flow-runtime-settings', fps: controlsVisible \? fpsLimit : 0, phone/,
   'Phone mode must be delivered into the isolated HTML iframe.');
 
 assert.match(runtime, /data-preview-device=\{device\}/,

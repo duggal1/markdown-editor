@@ -1545,6 +1545,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .html-play-device-switch button[aria-pressed='true'] {
   color: var(--glass-ink); background: var(--glass-tile-active);
 }
+.html-runtime-diagnostics { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 2px; font:500 11px 'Geist Variable',system-ui,sans-serif; color:var(--glass-muted); font-variant-numeric:tabular-nums; }
+.html-runtime-diagnostics > :last-child { color:var(--glass-ink); }
 .html-runtime-field { position: relative; z-index: 1; min-width: 0; }
 .html-runtime-field[data-open='true'] { z-index: 20; }
 .html-runtime-label {

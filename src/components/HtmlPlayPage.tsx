@@ -5,6 +5,7 @@ import RuntimeSelect, { type RuntimeOption } from './RuntimeSelect';
 import IPhoneFrame from './IPhoneFrame';
 import { tabletViewport, fitDevice, type TabletOrientation } from '../lib/deviceViewport';
 import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
+import { inferHtmlTitle } from '../lib/title';
 import { loadDoc, readPrefs, type FlowDocument } from '../lib/store';
 import { decodeLocalHtmlId } from '../lib/localHtmlId';
 import HtmlSiteDialog from './HtmlSiteDialog';
@@ -75,10 +76,10 @@ export default function HtmlPlayPage() {
   const tablet = device === 'tablet';
   const [fpsLimit, setFpsLimit] = useState(0);
   const [observedFps, setObservedFps] = useState<number | null>(null);
-  const [controlsVisible, setControlsVisible] = useState(() => readPrefs().htmlRuntimeControls !== false);
+  const [controlsVisible, setControlsVisible] = useState(() => readPrefs().htmlToolkitEnabled === true);
   const [forceLight, setForceLight] = useState(() => LOCAL && readPrefs().htmlFollowLight === true && readPrefs().theme === 'light');
   useEffect(() => {
-    const onPrefs = () => { const prefs = readPrefs(); setControlsVisible(prefs.htmlRuntimeControls !== false); setForceLight(LOCAL && prefs.htmlFollowLight === true && prefs.theme === 'light'); };
+    const onPrefs = () => { const prefs = readPrefs(); setControlsVisible(prefs.htmlToolkitEnabled === true); setForceLight(LOCAL && prefs.htmlFollowLight === true && prefs.theme === 'light'); };
     window.addEventListener('storage', onPrefs);
     return () => window.removeEventListener('storage', onPrefs);
   }, []);
@@ -157,8 +158,9 @@ export default function HtmlPlayPage() {
           if (active) {
             setLocalDocument(doc);
             setSource(doc.markdown);
-            setTitle(doc.title || 'HTML preview');
-            document.title = (doc.title || 'HTML preview') + ' · Flow';
+            const label = inferHtmlTitle(doc.markdown) || doc.title || 'HTML preview';
+            setTitle(label);
+            document.title = label + ' · Flow';
           }
         } else {
           const response = await fetch('/api/site?id=' + encodeURIComponent(ID) + '&raw=1&route=' + encodeURIComponent(FIRST_ROUTE), {
@@ -170,8 +172,7 @@ export default function HtmlPlayPage() {
           const html = await response.text();
           if (active) {
             setSource(html);
-            const match = html.slice(0, 20000).match(/<title[^>]*>([^<]+)<\/title>/i);
-            const label = match?.[1]?.trim() || 'Shared HTML';
+            const label = inferHtmlTitle(html) || 'Shared HTML';
             setTitle(label);
             document.title = label;
           }
@@ -224,7 +225,7 @@ export default function HtmlPlayPage() {
       iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-popstate', path: route }, '*');
     };
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'h') {
+      if (readPrefs().htmlToolkitEnabled === true && (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         setControlsVisible(current => !current);
       }
@@ -266,7 +267,7 @@ export default function HtmlPlayPage() {
     : { width: '100%', height: '100%' };
 
   function sendSettings() {
-    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: fpsLimit, phone, device, active: controlsVisible, diagnostics: controlsVisible && expanded }, '*');
+    iframe.current?.contentWindow?.postMessage({ type: 'flow-runtime-settings', fps: controlsVisible ? fpsLimit : 0, phone, device, active: controlsVisible, diagnostics: controlsVisible && expanded }, '*');
   }
   function selectDevice(next: PreviewDevice) {
     if (next === device) return;
@@ -281,7 +282,7 @@ export default function HtmlPlayPage() {
   }
   function moveDrag(event: PointerEvent<HTMLButtonElement>) {
     if (!dragging.current) return;
-    const max = Math.max(8, window.innerWidth - (expanded ? 264 : LOCAL ? 205 : 170) - 8);
+    const max = Math.max(8, window.innerWidth - (expanded ? 264 : LOCAL ? 230 : 198) - 8);
     setLeft(Math.max(8, Math.min(max, dragging.current.left + event.clientX - dragging.current.x)));
   }
   function stopDrag() { dragging.current = null; }
@@ -298,7 +299,9 @@ export default function HtmlPlayPage() {
       }
       setLocalDocument(latest);
       setSource(latest.markdown);
-      setTitle(latest.title || 'HTML preview');
+      const label = inferHtmlTitle(latest.markdown) || latest.title || 'HTML preview';
+      setTitle(label);
+      document.title = label + ' · Flow';
       setShareDocument(latest);
     } catch (cause) {
       setShareError(cause instanceof Error ? cause.message : 'Could not open sharing.');
@@ -353,12 +356,12 @@ export default function HtmlPlayPage() {
           <Icon name="grip" size={16} />
         </motion.button>
         <motion.button type="button" className="html-play-toggle"
-          aria-label={expanded ? 'Collapse runtime controls' : 'Expand runtime controls'}
+          aria-label={expanded ? 'Collapse HTML toolkit' : 'Expand HTML toolkit'}
           aria-expanded={expanded} onClick={() => setExpanded(current => !current)}
           whileHover={reduce ? undefined : { scale: 1.025 }}
           whileTap={reduce ? undefined : { scale: .96 }} transition={spring}>
           <span className="html-play-led" />
-          <span>{observedFps === null ? 'HTML' : observedFps + ' FPS'}</span>
+          <span>HTML toolkit</span>
           <motion.span className="html-play-chevron" animate={{ rotate: expanded ? 180 : 0 }}
             transition={{ duration: reduce ? 0 : .2, ease: [0.22, 1, 0.36, 1] }}>
             <Icon name="caretDown" size={12} />
@@ -405,6 +408,7 @@ export default function HtmlPlayPage() {
           {tablet && <RuntimeSelect label="Orientation" value={orientation} options={TABLET_OPTIONS} onChange={setOrientation} />}
           {device === 'desktop' && <RuntimeSelect label="Resolution" value={resolution}
             options={DESKTOP_OPTIONS} onChange={setResolution} />}
+          <div className="html-runtime-diagnostics"><span>Display refresh</span><span>{observedFps === null ? 'Measuring…' : observedFps + ' FPS'}</span></div>
           <RuntimeSelect label="Frame rate" value={fpsLimit} options={FPS_OPTIONS}
             onChange={setFpsLimit} />
           <div className="html-play-panel-actions">
