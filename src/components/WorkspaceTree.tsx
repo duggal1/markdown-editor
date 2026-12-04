@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, closestCenter, type DragEndEvent, type DragOverEvent, type CollisionDetection } from '@dnd-kit/core';
 import { Icon, SuppliedIcon } from './Icons';
@@ -13,6 +13,7 @@ type Props = {
   workspaces: Workspace[]; folders: Folder[]; documents: FlowDocument[]; allDocuments: FlowDocument[];
   activeId: string; activeWorkspaceId: string; selectedFolderId: string | null; search: string; searchHits: SearchHit[];
   searchPending: boolean; newFolderId: string | null; reveal: { id: string } | null;
+  onRevealHandled: (request: { id: string }) => void;
   onOpen: (id: string) => void;
   onOpenPlanner: (kind: PlannerKind, workspaceId: string, folderId?: string) => void;
   onSelectFolder: (id: string | null) => void;
@@ -97,7 +98,7 @@ function Rename({ title, onSave, onCancel }: { title: string; onSave: (s: string
     onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); finish(e.key === 'Enter'); } }} />;
 }
 function WorkspaceTree({
-  workspaces, folders, documents, allDocuments, activeId, activeWorkspaceId, selectedFolderId, search, searchHits, searchPending, newFolderId, reveal,
+  workspaces, folders, documents, allDocuments, activeId, activeWorkspaceId, selectedFolderId, search, searchHits, searchPending, newFolderId, reveal, onRevealHandled,
   onOpen, onSelectFolder, onNewPageInSelection, onNewDocument, onNewFolder, onRenameFolder, onRenameDocument, onDuplicateDocument, onTogglePin, onMovePage, onDeleteFolder, onDeleteDocument,
 }: Props) {
   const [closed, setClosed] = useState<Set<string>>(() => readClosedTree());
@@ -173,7 +174,7 @@ function WorkspaceTree({
     window.addEventListener('resize', scroll);
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', scroll); };
   }, [menu]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Startup restores activeId without a reveal request. A completed request
     // is consumed once; edits, search results and title changes cannot reopen it.
     if (!reveal || lastReveal.current === reveal) return;
@@ -181,7 +182,8 @@ function WorkspaceTree({
     if (!path) return;
     lastReveal.current = reveal;
     updateClosed(old => expandTreeNodes(old, path));
-  }, [reveal, allById, folderIds, updateClosed]);
+    onRevealHandled(reveal);
+  }, [reveal, allById, folderIds, updateClosed, onRevealHandled]);
   function openMenu(e: MouseEvent<HTMLButtonElement>, id: string, kind: Menu['kind']) {
     const rect = e.currentTarget.getBoundingClientRect();
     setMenu(old => old?.id === id ? null : { id, kind, x: Math.max(8, Math.min(rect.left, innerWidth - 208)),
@@ -301,7 +303,7 @@ function WorkspaceTree({
                 <TreeGlyph kind="folder" open={open}/>
               </button>
               {editing === folder.id ? <Rename title={folder.name} onSave={value => { onRenameFolder(folder.id, value); setEditing(null); }} onCancel={() => setEditing(null)}/>
-                : <button type="button" className="filetree-label" onClick={() => { onSelectFolder(folder.id); toggle(folder.id); }}>{folder.name}</button>}
+                : <button type="button" className="filetree-label" onClick={() => { onSelectFolder(folder.id); expand(folder.id); }}>{folder.name}</button>}
               <button type="button" className="private-add-child" aria-label={'Add page to ' + folder.name} onClick={() => { expand(folder.id); onNewDocument(folder.workspaceId, folder.id); }}><Icon name="plus" size={14}/></button>
               {more(folder.id, 'folder', folder.name)}
             </DropRow>
