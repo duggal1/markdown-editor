@@ -76,8 +76,15 @@ async function startup(page, url, warm) {
   if (warm) await page.reload({ waitUntil: 'commit' });
   else await page.goto(url, { waitUntil: 'commit' });
   const editorReady = await ready(page, title(0));
-  return page.evaluate(editorReady => ({ editorReady, fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null,
-    ttfb: performance.getEntriesByType('navigation')[0]?.responseStart ?? null }), editorReady);
+  // An editor that appears early is a separate metric from a fully usable
+  // workspace. Wait for both so navigation timing cannot hide catalog work.
+  await page.waitForFunction(() => {
+    const button = document.querySelector('.private-new-page');
+    return button && !button.disabled;
+  }, undefined, { timeout: 30000 });
+  const catalogReady = await page.evaluate(() => performance.now());
+  return page.evaluate(({editorReady, catalogReady}) => ({ editorReady, catalogReady, fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null,
+    ttfb: performance.getEntriesByType('navigation')[0]?.responseStart ?? null }), { editorReady, catalogReady });
 }
 async function navigate(page, i) {
   const start = await page.evaluate(name => {
@@ -130,6 +137,7 @@ function stats(values) {
 function summarize(samples) {
   return Object.fromEntries(Object.entries({
     coldEditorReadyMs: samples.map(s => s.cold.editorReady), warmEditorReadyMs: samples.map(s => s.warm.editorReady),
+    coldCatalogReadyMs: samples.map(s => s.cold.catalogReady), warmCatalogReadyMs: samples.map(s => s.warm.catalogReady),
     coldFcpMs: samples.map(s => s.cold.fcp), coldTtfbMs: samples.map(s => s.cold.ttfb),
     navigationMs: samples.map(s => s.navigation), returnNavigationMs: samples.map(s => s.returnNavigation),
     searchMs: samples.map(s => s.searchMs), cleanNavigationWrites: samples.map(s => s.cleanNavigationWrites),
@@ -151,7 +159,7 @@ try {
   }
   const report = { fixture: { docs, bytesPerDocument: bytes, iterations: runs }, browser: browser.version(),
     platform: process.platform, architecture: process.arch, node: process.version,
-    methodology: 'Fresh browser context and seeded IndexedDB per pair; cold means cold HTTP cache, warm means reload. Navigation uses the real button handler and two animation frames after editor text is visible. Local HTTP only; no cloud throughput claims.',
+    methodology: 'Fresh browser context and seeded IndexedDB per pair; cold means cold HTTP cache, warm means reload. Editor and full-catalog readiness are measured independently. Navigation uses the real button handler and two animation frames after editor text is visible. Local HTTP only; no cloud throughput claims.',
     before: summarize(samples.before), after: summarize(samples.after), samples };
   await mkdir('test-artifacts', { recursive: true });
   await writeFile('test-artifacts/browser-performance.json', JSON.stringify(report, null, 2) + '\n');
