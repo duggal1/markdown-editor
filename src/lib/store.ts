@@ -269,6 +269,42 @@ export async function removeWorkspaceTree(
   queueBackupDeletion('workspaces', workspaceId);
 }
 
+/**
+ * Fast, read-only launch snapshot. The active page is authoritative IndexedDB
+ * data (or its newer emergency revision), not a cached or empty placeholder.
+ * No other document body is read. Full recovery remains the fallback when the
+ * selected document or its owning workspace is unavailable.
+ */
+let workspaceHead: Promise<WorkspaceSnapshot | null> | undefined;
+export function loadWorkspaceHead(): Promise<WorkspaceSnapshot | null> {
+  if (!workspaceHead) workspaceHead = readWorkspaceHead().finally(() => { workspaceHead = undefined; });
+  return workspaceHead;
+}
+async function readWorkspaceHead(): Promise<WorkspaceSnapshot | null> {
+  const id = readPrefs().activeDocumentId;
+  if (!id || explicitBackupRecovery()) return null;
+  try {
+    const db = await database();
+    const data = await new Promise<WorkspaceSnapshot>((resolve, reject) => {
+      const tx = db.transaction(['workspaces', 'folders', 'documents'], 'readonly');
+      const workspaces = tx.objectStore('workspaces').getAll();
+      const folders = tx.objectStore('folders').getAll();
+      const selected = tx.objectStore('documents').get(id);
+      tx.oncomplete = () => {
+        const stored = (selected.result as FlowDocument | undefined) || null;
+        if (stored) committedDocuments.add(stored);
+        const doc = newestDocument(stored, readJson<FlowDocument>(FALLBACK + id), readRecoveryFor(id));
+        resolve({ workspaces: workspaces.result, folders: folders.result, documents: doc ? [doc] : [] });
+      };
+      tx.onerror = () => reject(tx.error || Error('Workspace head read failed'));
+      tx.onabort = () => reject(tx.error || Error('Workspace head read aborted'));
+    });
+    const doc = data.documents[0];
+    return doc && typeof doc.markdown === 'string' && data.workspaces.some(ws => ws.id === doc.workspaceId)
+      ? data : null;
+  } catch { return null; }
+}
+
 let workspaceLoad: Promise<WorkspaceSnapshot> | undefined;
 /** Deduplicate simultaneous startup reads, including React StrictMode remounts.
  * Do not retain a stale snapshot after completion: IndexedDB remains authoritative.
