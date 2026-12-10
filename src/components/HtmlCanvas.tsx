@@ -14,6 +14,11 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
   latest.current = source;
   // A canvas that initializes at zero size may stay blank forever. Wait for
   // the real viewport rather than requiring a user to reload the page.
+  // Width is the "lane is open" signal: a collapsed preview pane reports
+  // width 0. Height must NOT gate readiness — in auto-height parents (the
+  // shared-page document column) host height is 100% of an indefinite
+  // ancestor, which resolves to 0 until the gated iframe itself renders.
+  // That circular check left shared HTML permanently blank.
   useLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -24,7 +29,7 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
       if (started || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (node.clientWidth < 2 || (!embedded && node.clientHeight < 2)) return;
+        if (node.clientWidth < 2) return;
         started = true;
         observer?.disconnect();
         setRendered(latest.current);

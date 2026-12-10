@@ -1,5 +1,6 @@
 import type { FlowDocument } from './store';
 import { backupEnabled, backupScope, publishBackup, unpublishBackup } from './backup';
+import { safeLocalSet } from './safeStorage';
 
 export type ShareRecord = { id: string; syncedVersion: number } &
   ({ secret: string; backup?: false } | { backup: true; secret?: never });
@@ -10,6 +11,15 @@ const ID = /^[A-Za-z0-9_-]{16}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const PART_BYTES = 5 * 1024 * 1024;
 const PARALLEL_UPLOADS = 6;
+// Pages up to this size publish in one authenticated request (the server
+// accepts inline bodies to 900 KB), so the common case — a few hundred KB of
+// HTML — gets its link after a single round trip instead of begin+parts+commit.
+const INLINE_BYTES = 900 * 1024;
+const INLINE_PAYLOAD_BYTES = 950_000;
+// Multipart creates whose parts are still uploading in the background.
+// syncedVersion 0 means "link reserved, upload in flight" (real revisions
+// are epoch-millisecond timestamps, never 0).
+const backgroundCreates = new Map<string, { latest: FlowDocument }>();
 const creating = new Map<string, Promise<ShareRecord>>();
 const jobs = new Map<string, {
   latest: FlowDocument;
@@ -37,7 +47,11 @@ export function readShareRecord(documentId: string): ShareRecord | null {
   } catch { return null; }
 }
 export function saveShareRecord(documentId: string, record: ShareRecord): void {
-  localStorage.setItem(PREFIX + documentId, JSON.stringify(record));
+  // Quota-safe: a full localStorage must not throw away a share that the
+  // cloud already accepted (which previously surfaced as a failed share and
+  // invited a duplicate create on retry).
+  if (!safeLocalSet(PREFIX + documentId, JSON.stringify(record)))
+    console.warn('Flow could not persist the share record locally.');
 }
 export function clearShareRecord(documentId: string): void {
   localStorage.removeItem(PREFIX + documentId);
@@ -97,43 +111,10 @@ async function uploadChunk(url: string, body: Blob, index: number): Promise<void
   }
   throw new Error('Cloud upload failed for part ' + (index + 1) + ' after retries');
 }
-async function uploadVersion(
-  doc: FlowDocument, existing: ShareRecord | null, onProgress?: (percent: number) => void,
-): Promise<ShareRecord> {
-  if (doc.asset) throw new Error('Only text and Markdown pages can be shared');
-  const bytes = new TextEncoder().encode(doc.markdown);
-  if (bytes.byteLength > MAX_CLOUD_BYTES) {
-    throw new Error('Cloud pages must be 100 MB or smaller (UTF-8).');
-  }
-  // Small creates and edits use the authenticated inline API. Large documents
-  // retain immutable multipart uploads and checksum validation.
-  if (bytes.byteLength <= 128 * 1024) {
-    const payload = { title: doc.title, language: doc.language, markdown: doc.markdown,
-      ...(existing ? { id: existing.id, secret: existing.secret } : {}) };
-    if (new Blob([JSON.stringify(payload)]).size <= 280_000) {
-      if (existing) {
-        await send('PUT', payload);
-        onProgress?.(100);
-        return { ...existing, syncedVersion: doc.updatedAt };
-      }
-      const created = await send('POST', payload) as { id?: string; secret?: string };
-      if (!created || typeof created.id !== 'string' || !ID.test(created.id) ||
-          typeof created.secret !== 'string' || !KEY.test(created.secret))
-        throw new Error('Cloud returned an invalid editing capability');
-      onProgress?.(100);
-      return { id: created.id, secret: created.secret, syncedVersion: doc.updatedAt };
-    }
-  }
-  const checksum = hex(await crypto.subtle.digest('SHA-256', bytes));
-  const ticket = uploadTicket(await send(existing ? 'PUT' : 'POST', {
-    action: 'begin', ...(existing ? { id: existing.id, secret: existing.secret } : {}),
-    title: doc.title, language: doc.language, bytes: bytes.byteLength, checksum,
-  }), bytes.byteLength);
-  const secret = existing?.secret || ticket.secret;
-  if (!secret || !KEY.test(secret) || (existing && ticket.id !== existing.id)) {
-    throw new Error('Cloud returned an invalid editing capability');
-  }
-
+async function uploadParts(
+  bytes: Uint8Array<ArrayBuffer>, ticket: { urls: string[]; chunkBytes: number },
+  onProgress?: (percent: number) => void,
+): Promise<void> {
   let cursor = 0;
   let finished = 0;
   onProgress?.(0);
@@ -148,6 +129,51 @@ async function uploadVersion(
       onProgress?.(Math.round(finished / ticket.urls.length * 100));
     }
   }));
+}
+async function beginMultipart(
+  doc: FlowDocument, bytes: Uint8Array<ArrayBuffer>, existing: ShareRecord | null,
+): Promise<{ ticket: ReturnType<typeof uploadTicket>; secret: string }> {
+  const checksum = hex(await crypto.subtle.digest('SHA-256', bytes));
+  const ticket = uploadTicket(await send(existing ? 'PUT' : 'POST', {
+    action: 'begin', ...(existing ? { id: existing.id, secret: existing.secret } : {}),
+    title: doc.title, language: doc.language, bytes: bytes.byteLength, checksum,
+  }), bytes.byteLength);
+  const secret = existing?.secret || ticket.secret;
+  if (!secret || !KEY.test(secret) || (existing && ticket.id !== existing.id)) {
+    throw new Error('Cloud returned an invalid editing capability');
+  }
+  return { ticket, secret };
+}
+async function uploadVersion(
+  doc: FlowDocument, existing: ShareRecord | null, onProgress?: (percent: number) => void,
+): Promise<ShareRecord> {
+  if (doc.asset) throw new Error('Only text and Markdown pages can be shared');
+  const bytes = new TextEncoder().encode(doc.markdown);
+  if (bytes.byteLength > MAX_CLOUD_BYTES) {
+    throw new Error('Cloud pages must be 100 MB or smaller (UTF-8).');
+  }
+  // Inline-sized creates and edits use the authenticated inline API in a
+  // single request. Larger documents retain immutable multipart uploads
+  // and checksum validation.
+  if (bytes.byteLength <= INLINE_BYTES) {
+    const payload = { title: doc.title, language: doc.language, markdown: doc.markdown,
+      ...(existing ? { id: existing.id, secret: existing.secret } : {}) };
+    if (new Blob([JSON.stringify(payload)]).size <= INLINE_PAYLOAD_BYTES) {
+      if (existing) {
+        await send('PUT', payload);
+        onProgress?.(100);
+        return { ...existing, syncedVersion: doc.updatedAt };
+      }
+      const created = await send('POST', payload) as { id?: string; secret?: string };
+      if (!created || typeof created.id !== 'string' || !ID.test(created.id) ||
+          typeof created.secret !== 'string' || !KEY.test(created.secret))
+        throw new Error('Cloud returned an invalid editing capability');
+      onProgress?.(100);
+      return { id: created.id, secret: created.secret, syncedVersion: doc.updatedAt };
+    }
+  }
+  const { ticket, secret } = await beginMultipart(doc, bytes, existing);
+  await uploadParts(bytes, ticket, onProgress);
   await send('PUT', { action: 'commit', id: ticket.id, secret, version: ticket.version });
   return { id: ticket.id, secret, syncedVersion: doc.updatedAt };
 }
@@ -156,10 +182,55 @@ export async function createCloudShare(
 ): Promise<ShareRecord> {
   const existing = creating.get(doc.id);
   if (existing) return existing;
-  const task = (async () => {
-    const record: ShareRecord = backupEnabled() && backupScope() === 'all'
-      ? { id: await publishBackup(doc, onProgress), backup: true, syncedVersion: doc.updatedAt }
-      : await uploadVersion(doc, null, onProgress);
+  const task = (async (): Promise<ShareRecord> => {
+    if (backupEnabled() && backupScope() === 'all') {
+      const record: ShareRecord = { id: await publishBackup(doc, onProgress), backup: true, syncedVersion: doc.updatedAt };
+      saveShareRecord(doc.id, record);
+      return record;
+    }
+    if (doc.asset) throw new Error('Only text and Markdown pages can be shared');
+    // Large pages: reserve the link with one small begin request, persist it
+    // immediately, and upload the parts in the background. The dialog gets a
+    // copyable link at once; 'flow-share-sync' events report progress and
+    // completion, and shared-page readers poll until the commit lands.
+    // Edits made meanwhile are captured in backgroundCreates and synced
+    // right after the commit via the normal background queue.
+    if (new Blob([doc.markdown]).size > INLINE_BYTES) {
+      const bytes = new TextEncoder().encode(doc.markdown);
+      if (bytes.byteLength > MAX_CLOUD_BYTES) throw new Error('Cloud pages must be 100 MB or smaller (UTF-8).');
+      const { ticket, secret } = await beginMultipart(doc, bytes, null);
+      const record: ShareRecord = { id: ticket.id, secret, syncedVersion: 0 };
+      saveShareRecord(doc.id, record);
+      backgroundCreates.set(doc.id, { latest: doc });
+      announce(doc.id, 'syncing', 0);
+      const stillMine = () => {
+        const saved = readShareRecord(doc.id);
+        return saved?.id === ticket.id && saved.secret === secret;
+      };
+      void (async () => {
+        try {
+          await uploadParts(bytes, ticket, progress => announce(doc.id, 'syncing', progress));
+          if (!stillMine()) { backgroundCreates.delete(doc.id); return; }
+          await send('PUT', { action: 'commit', id: ticket.id, secret, version: ticket.version });
+          const pending = backgroundCreates.get(doc.id);
+          backgroundCreates.delete(doc.id);
+          if (!stillMine()) return;
+          saveShareRecord(doc.id, { id: ticket.id, secret, syncedVersion: doc.updatedAt });
+          announce(doc.id, 'synced', 100);
+          if (pending && pending.latest.updatedAt !== doc.updatedAt) queueSharedSync(pending.latest);
+        } catch {
+          const pending = backgroundCreates.get(doc.id);
+          backgroundCreates.delete(doc.id);
+          if (!stillMine()) return;
+          announce(doc.id, 'error');
+          // Resume through the normal queue; the server restarts a pending
+          // session instead of stranding the reserved link.
+          queueSharedSync(pending?.latest || doc);
+        }
+      })();
+      return record;
+    }
+    const record = await uploadVersion(doc, null, onProgress);
     saveShareRecord(doc.id, record);
     return record;
   })();
@@ -170,6 +241,11 @@ export async function createCloudShare(
 export function queueSharedSync(doc: FlowDocument) {
   const existing = readShareRecord(doc.id);
   if (doc.asset || !existing || existing.backup) return;
+  // A background create is already uploading this document. Capture the
+  // newest edit for it instead of starting a competing upload; completion
+  // re-queues whatever arrived meanwhile.
+  const background = backgroundCreates.get(doc.id);
+  if (background) { background.latest = doc; return; }
   let job = jobs.get(doc.id);
   if (!job) {
     job = { latest: doc, timer: null, work: Promise.resolve(), retries: 0 };
@@ -213,6 +289,10 @@ export function queueSharedSync(doc: FlowDocument) {
     : currentJob.latest.markdown.length > 5 * 1024 * 1024 ? 15_000 : 650);
 }
 export async function revokeCloudShare(documentId: string, record: ShareRecord) {
+  // A background create checks stillMine() before committing, and the server
+  // delete below removes the pending session, so revoking mid-upload cannot
+  // resurrect the link.
+  backgroundCreates.delete(documentId);
   const job = jobs.get(documentId);
   if (job) {
     if (job.timer !== null) window.clearTimeout(job.timer);

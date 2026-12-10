@@ -126,7 +126,7 @@ assert.equal((await request('GET', {}, { id: legacy.data.id })).status, 404);
 assert.equal((await request('DELETE', { id: huge.data.id, secret: huge.data.secret })).status, 200);
 assert.equal((await request('GET', {}, { id: huge.data.id })).status, 404);
 assert.equal((await request('POST', details(123), {}, { origin: 'https://evil.example' })).status, 403);
-assert.equal((await request('POST', details(123), {}, { 'content-length': '500000' })).status, 413);
+assert.equal((await request('POST', details(123), {}, { 'content-length': '2000000' })).status, 413);
 
 const client = readFileSync(new URL('../src/lib/sharing.ts', import.meta.url), 'utf8');
 const reader = readFileSync(new URL('../src/components/SharedPage.tsx', import.meta.url), 'utf8');

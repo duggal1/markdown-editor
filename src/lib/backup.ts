@@ -325,8 +325,10 @@ export function needsBackupRecovery(data: Restored) {
 type CloudRecord = { meta: Omit<FlowDocument, 'markdown' | 'asset'> & { assetType?: string };
   bytes: number; checksum: string; urls: string[] };
 export async function restoreBackup(only?: readonly Entry[]): Promise<Restored> {
-  const signal = AbortSignal.timeout(120000);
-  const { entries: manifest } = await json<{ entries: Entry[] }>(await request('GET', 'list', undefined, {}, signal));
+  // Per-request deadlines instead of one shared 120s signal: a single slow
+  // part previously stalled the entire restore (and, on an empty local
+  // database, the boot screen) until the shared deadline fired.
+  const { entries: manifest } = await json<{ entries: Entry[] }>(await request('GET', 'list', undefined, {}, AbortSignal.timeout(15000)));
   const wanted = only ? new Set(only.map(key)) : null;
   const entries = wanted ? manifest.filter(entry => wanted.has(key(entry))) : manifest;
   const result: Restored = { documents: [], workspaces: [], folders: [] };
@@ -336,7 +338,7 @@ export async function restoreBackup(only?: readonly Entry[]): Promise<Restored> 
     while (cursor < entries.length) {
       const entry = entries[cursor++];
       if (deleted.has(key(entry))) continue;
-      const response = await request('GET', 'read', entry, {}, signal);
+      const response = await request('GET', 'read', entry, {}, AbortSignal.timeout(20000));
       if (response.status === 404) continue; // Committed tombstone.
       const record = await json<CloudRecord>(response);
       if (record.meta.id !== entry.id) throw new Error('Invalid backup record');
@@ -347,7 +349,7 @@ export async function restoreBackup(only?: readonly Entry[]): Promise<Restored> 
             !Array.isArray(record.urls) || record.urls.length > 100 || (record.bytes > 0 && record.urls.length === 0) ||
             !record.urls.every(url => (url.startsWith('https://') || url.startsWith('/api/storage?ticket=')))) throw new Error('Invalid backup manifest');
         const parts = await Promise.all(record.urls.map(async url => {
-          const part = await fetch(url, { signal, cache: 'no-store' });
+          const part = await fetch(url, { signal: AbortSignal.timeout(30000), cache: 'no-store' });
           if (!part.ok) throw new Error('Backup download failed');
           return part.blob();
         }));

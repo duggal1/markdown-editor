@@ -162,13 +162,30 @@ export default function HtmlPlayPage() {
             document.title = label + ' · Flow';
           }
         } else {
-          const response = await fetch('/api/site?id=' + encodeURIComponent(ID) + '&raw=1&route=' + encodeURIComponent(FIRST_ROUTE), {
-            signal: controller.signal, cache: 'no-cache',
-          });
-          if (!response.ok) throw new Error(response.status === 404
-            ? 'This site is unavailable or has not finished publishing.'
-            : 'Could not load the hosted HTML.');
-          const html = await response.text();
+          // Bounded attempts: a stalled serverless stream or a transient 5xx
+          // used to leave "Opening HTML…" on screen forever (manual reload
+          // was the only recovery). 404 is terminal and never retried.
+          let html = '';
+          let lastError: unknown = null;
+          for (let attempt = 0; attempt < 3 && active; attempt++) {
+            try {
+              const response = await fetch('/api/site?id=' + encodeURIComponent(ID) + '&raw=1&route=' + encodeURIComponent(FIRST_ROUTE), {
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), cache: 'no-cache',
+              });
+              if (response.status === 404) throw new Error('This site is unavailable or has not finished publishing.');
+              if (!response.ok) throw new Error('Could not load the hosted HTML.');
+              html = await response.text();
+              if (!html.trim()) throw new Error('Could not load the hosted HTML.');
+              lastError = null;
+              break;
+            } catch (cause) {
+              if (controller.signal.aborted) throw cause;
+              lastError = cause;
+              if (cause instanceof Error && cause.message.startsWith('This site is unavailable')) throw cause;
+              if (attempt < 2) await new Promise(resolve => window.setTimeout(resolve, 400 * 2 ** attempt));
+            }
+          }
+          if (lastError) throw lastError;
           if (active) {
             setSource(html);
             const label = inferHtmlTitle(html) || 'Shared HTML';

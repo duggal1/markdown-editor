@@ -289,7 +289,7 @@ export default function App() {
     let indexIds: string[] = [];
     let cursor = 0;
     const launchPrefs = readPrefs();
-    const slowTimer = window.setTimeout(() => { if (alive) setStartupSlow(true); }, 12000);
+    const slowTimer = window.setTimeout(() => { if (alive) setStartupSlow(true); }, 7000);
     const asSearchDocument = ({ id, workspaceId, title, markdown, updatedAt }: FlowDocument) =>
       ({ id, workspaceId, title, markdown, updatedAt });
     const indexNext = () => {

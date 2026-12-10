@@ -17,7 +17,10 @@ const id = window.location.pathname.split('/').filter(Boolean)[1] || '';
 async function fetchPart(url: string, signal: AbortSignal, index: number): Promise<ArrayBuffer> {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const response = await fetch(url, { cache: 'no-store', signal });
+      // Per-attempt deadline: one stalled part retries instead of freezing
+      // the whole page load (the old single 30s deadline aborted every part
+      // of a large document, then the refresh loop restarted from zero).
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
       if (response.ok) return response.arrayBuffer();
       if (![408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
         throw new Error('Could not download part ' + (index + 1));
@@ -36,7 +39,7 @@ async function fetchPart(url: string, signal: AbortSignal, index: number): Promi
 class ShareUnavailable extends Error {}
 async function fetchPage(signal: AbortSignal, onProgress: (percent: number) => void, etag: string): Promise<{page: PublicPage | null; etag: string}> {
   const response = await fetch('/api/share?id=' + encodeURIComponent(id) + '&inline=1', {
-    cache: 'no-store', signal, headers: etag ? { 'If-None-Match': etag } : {},
+    cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]), headers: etag ? { 'If-None-Match': etag } : {},
   });
   if (response.status === 304) return { page: null, etag };
   if (response.status === 404) throw new ShareUnavailable('This link does not exist or sharing has been disabled.');
@@ -86,10 +89,11 @@ export default function SharedPage() {
     const refresh = async () => {
       if (disposed || controller || document.visibilityState === 'hidden') return;
       controller = new AbortController();
-      const current = controller;
-      const deadline = window.setTimeout(() => current.abort(), 30000);
+      // No global deadline: manifest and part fetches carry their own
+      // per-attempt timeouts, so a large document downloads to completion
+      // instead of being aborted and restarted every 30 seconds.
       try {
-        const result = await fetchPage(current.signal, value => { if (!disposed && !loaded) setProgress(value); }, etag);
+        const result = await fetchPage(controller.signal, value => { if (!disposed && !loaded) setProgress(value); }, etag);
         if (disposed) return;
         etag = result.etag;
         if (result.page) { setPage(result.page); document.title = result.page.title + ' · Flow'; loaded = true; }
@@ -99,7 +103,6 @@ export default function SharedPage() {
         if (cause instanceof ShareUnavailable) { setPage(null); loaded = false; etag = ''; }
         if (!loaded) setError(cause instanceof Error ? cause.message : 'Page unavailable');
       } finally {
-        clearTimeout(deadline);
         controller = null;
         if (!disposed) timer = window.setTimeout(refresh, 5000);
       }
