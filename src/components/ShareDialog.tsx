@@ -18,7 +18,9 @@ export default function ShareDialog({ documentId, title, getCurrent, onClose, on
   const inFlight = useRef(false);
   const [operation, setOperation] = useState<'create' | 'revoke' | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const [status, setStatus] = useState<ShareStatus>('synced');
+  // syncedVersion 0 = link reserved, background upload still in flight.
+  const [status, setStatus] = useState<ShareStatus>(() =>
+    readShareRecord(documentId)?.syncedVersion === 0 ? 'syncing' : 'synced');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | undefined>(undefined);
@@ -52,7 +54,9 @@ export default function ShareDialog({ documentId, title, getCurrent, onClose, on
     try {
       const created = await createCloudShare(doc, setProgress);
       setRecord(created);
-      setStatus('synced');
+      // Large pages return as soon as the link is reserved; the rest of the
+      // upload finishes in the background and reports through sync events.
+      setStatus(created.syncedVersion === doc.updatedAt ? 'synced' : 'syncing');
       queueSharedSync(getCurrent() || doc);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create link. Try again.');

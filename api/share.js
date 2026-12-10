@@ -9,8 +9,9 @@ const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_MARKDOWN_BYTES = 100 * 1024 * 1024;
 const LEGACY_PART = 5 * 1024 * 1024;
 const PART_BYTES = (process.env.FLOW_STORAGE_BACKEND === 'postgres' || (process.env.DATABASE_URL && !process.env.BLOB_READ_WRITE_TOKEN && !(process.env.VERCEL_OIDC_TOKEN && process.env.BLOB_STORE_ID))) ? 2 * 1024 * 1024 : LEGACY_PART;
-const LEGACY_MARKDOWN_BYTES = 240_000;
-const MAX_REQUEST_BYTES = 300_000;
+const LEGACY_MARKDOWN_BYTES = 900_000;
+const MAX_REQUEST_BYTES = 1_100_000;
+const INLINE_GET_BYTES = 900_000;
 const pathFor = id => 'shares/' + id + '.json';
 const sessionFor = (id, version) => 'shares/' + id + '/sessions/' + version + '.json';
 const partFor = (id, version, index) =>
@@ -111,7 +112,7 @@ async function retireVersion(id, version, count) {
 // Small Markdown documents can be returned in the manifest response without
 // an additional capability request and browser download. Verify stored bytes.
 async function readInlinePart(path, expectedBytes, checksum) {
-  if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0 || expectedBytes > 128 * 1024) return null;
+  if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0 || expectedBytes > INLINE_GET_BYTES) return null;
   const item = await get(path, { access: 'private', useCache: false });
   if (!item?.stream || item.statusCode !== 200) return null;
   const data = Buffer.from(await new Response(item.stream).arrayBuffer());
@@ -155,7 +156,7 @@ export default async function handler(req, res) {
         if (!backup.bytes) return reply(res, 200, { title, language, updatedAt, markdown: '' });
         const paths = Array.from({ length: Math.ceil(backup.bytes / (backup.partBytes || LEGACY_PART)) },
           (_, i) => shared.backupRoot + '/parts/' + backup.version + '/' + i + '.bin');
-        if (req.query?.inline === '1' && paths.length === 1 && backup.bytes <= 128 * 1024) {
+        if (req.query?.inline === '1' && paths.length === 1 && backup.bytes <= INLINE_GET_BYTES) {
           const markdown = await readInlinePart(paths[0], backup.bytes, backup.checksum);
           if (markdown === null) return reply(res, 503, { error: 'Cloud document unavailable' });
           return reply(res, 200, { title, language, updatedAt, markdown });
@@ -169,6 +170,15 @@ export default async function handler(req, res) {
           return reply(res, 500, { error: 'Invalid cloud document' });
         }
         if (unchanged(req, res, [id, shared.version, shared.title, shared.language, shared.updatedAt])) return;
+        // Typical shared pages (a few hundred KB) ride in the manifest
+        // response itself: one round trip, checksum-verified server-side,
+        // instead of manifest + capability + part download + client hashing.
+        if (req.query?.inline === '1' && shared.count === 1 && shared.bytes <= INLINE_GET_BYTES) {
+          const markdown = await readInlinePart(partPaths(id, shared.version, 1)[0], shared.bytes, shared.checksum);
+          if (markdown === null) return reply(res, 503, { error: 'Cloud document unavailable' });
+          return reply(res, 200, { title: shared.title, language: shared.language,
+            updatedAt: shared.updatedAt, markdown });
+        }
         const urls = await signedUrls(partPaths(id, shared.version, shared.count), 'get');
         return reply(res, 200, { title: shared.title, language: shared.language,
           updatedAt: shared.updatedAt, bytes: shared.bytes, checksum: shared.checksum, urls });
@@ -208,7 +218,7 @@ export default async function handler(req, res) {
     }
     if (req.method === 'POST') {
       const document = legacyPayload(body);
-      if (!document) return reply(res, 400, { error: 'Use chunked upload for pages above 240 KB' });
+      if (!document) return reply(res, 400, { error: 'Use chunked upload for pages above 900 KB' });
       const id = randomBytes(12).toString('base64url');
       const secret = randomBytes(32).toString('base64url');
       const ownerHash = createHash('sha256').update(secret).digest('hex');
@@ -238,9 +248,10 @@ export default async function handler(req, res) {
     }
 
     if (body.action === 'begin') {
-      if (current.status === 'pending') {
-        return reply(res, 409, { error: 'Finish the existing upload first' });
-      }
+      // A pending session whose client vanished (tab closed mid-upload) is
+      // restarted with a fresh version instead of stranding the reserved
+      // link until the session TTL expires. Orphaned parts carry a TTL and
+      // are reclaimed by storage expiry; commit still pins baseRevision.
       const info = metadata(body);
       if (!info) return reply(res, 413, { error: 'Text pages must be at most 100 MB' });
       return reply(res, 200, await startUpload(id, current.ownerHash, info, current.version || null));
@@ -277,7 +288,7 @@ export default async function handler(req, res) {
 
     // Backward-compatible edit requests from old cached browser clients.
     const document = legacyPayload(body);
-    if (!document) return reply(res, 400, { error: 'Use chunked upload for pages above 240 KB' });
+    if (!document) return reply(res, 400, { error: 'Use chunked upload for pages above 900 KB' });
     if (!currentEtag) return reply(res, 409, { error: 'Share changed; retry' });
     await save(pathFor(id), { ...document, ownerHash: current.ownerHash }, { allowOverwrite: true, ifMatch: currentEtag });
     if (current.format === 2) await retireVersion(id, current.version, current.count);

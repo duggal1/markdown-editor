@@ -9,7 +9,7 @@ const ID = /^(?:[A-Za-z0-9_-]{12}|html-[a-z0-9]{5})$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const VERSION = /^[A-Za-z0-9_-]{8,48}$/;
 const MAX_SITE_BYTES = 10 * 1024 * 1024;
-const FAST_PUBLISH_BYTES = 256 * 1024;
+const FAST_PUBLISH_BYTES = 900 * 1024;
 const MAX_CHUNK_BYTES = 950_000;
 const MAX_CHUNKS = 80;
 const metaPath = id => 'html-sites/' + id + '/meta.json';
@@ -103,8 +103,24 @@ async function streamSite(res, id, metadata, raw = false) {
   // Stream chunks rather than buffering a 10 MB response in a serverless
   // function, preserving both peak memory and hosted response-size limits.
   // Read a bounded window concurrently; preserve byte order and backpressure.
+  // Chunk 0 goes first so the bootstrap delta is known before headers are
+  // sent: with a verified total size, send an exact Content-Length. A
+  // truncated stream then surfaces as a fetch error (retried by the player)
+  // instead of rendering as a silently half-loaded page.
+  const first = await get(chunkPath(id, metadata.version, 0), { access: 'private', useCache: false });
+  if (!first?.stream || first.statusCode !== 200) {
+    return respond(res, 503, { error: 'Site content unavailable' });
+  }
+  let firstPart = await new Response(first.stream).text();
+  const firstBytes = Buffer.byteLength(firstPart, 'utf8');
+  if (!raw) firstPart = injectBootstrap(firstPart, id);
+  if (Number.isInteger(metadata.size) && metadata.size >= 1) {
+    const total = metadata.size - firstBytes + Buffer.byteLength(firstPart, 'utf8');
+    if (total >= 0) res.setHeader('Content-Length', String(total));
+  }
+  if (!res.write(firstPart)) await once(res, 'drain');
   const windowSize = 4;
-  for (let start = 0; start < metadata.chunks; start += windowSize) {
+  for (let start = 1; start < metadata.chunks; start += windowSize) {
     const parts = await Promise.all(Array.from({ length: Math.min(windowSize, metadata.chunks - start) }, (_, offset) =>
       get(chunkPath(id, metadata.version, start + offset), { access: 'private', useCache: false })));
     for (let offset = 0; offset < parts.length; offset++) {
@@ -114,8 +130,7 @@ async function streamSite(res, id, metadata, raw = false) {
       if (!res.headersSent) return respond(res, 503, { error: 'Site content unavailable' });
       throw new Error('Published site missing chunk ' + index);
     }
-    let part = await new Response(blob.stream).text();
-    if (index === 0 && !raw) part = injectBootstrap(part, id);
+    const part = await new Response(blob.stream).text();
     if (!res.write(part)) await once(res, 'drain');
     }
   }
@@ -174,7 +189,7 @@ export default async function handler(req, res) {
       const inline = Object.hasOwn(body, 'html');
       if (inline && (typeof body.html !== 'string' ||
           !body.html.length || Buffer.byteLength(body.html, 'utf8') > FAST_PUBLISH_BYTES)) {
-        return respond(res, 413, { error: 'Inline HTML must be between 1 byte and 256 KiB' });
+        return respond(res, 413, { error: 'Inline HTML must be between 1 byte and 900 KiB' });
       }
       for (let attempt = 0; attempt < 5; attempt++) {
         const id = 'html-' + (randomBytes(4).readUInt32BE(0) % 60_466_176).toString(36).padStart(5, '0');
@@ -228,7 +243,7 @@ export default async function handler(req, res) {
     }
     if (body.action === 'inline') {
       if (typeof body.html !== 'string' || !body.html.length || Buffer.byteLength(body.html, 'utf8') > FAST_PUBLISH_BYTES) {
-        return respond(res, 413, { error: 'Inline HTML must be between 1 byte and 256 KiB' });
+        return respond(res, 413, { error: 'Inline HTML must be between 1 byte and 900 KiB' });
       }
       const version = randomBytes(16).toString('hex');
       await put(chunkPath(id, version, 0), body.html, {

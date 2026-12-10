@@ -1,5 +1,6 @@
 import { detectRawCode } from './code';
 import { encodeLocalHtmlId } from './localHtmlId';
+import { safeLocalSet } from './safeStorage';
 import type { FlowDocument } from './store';
 
 export type SiteRecord = { id: string; secret: string; syncedVersion: number };
@@ -9,7 +10,7 @@ const LEGACY_PREFIX = 'flow.html-site.legacy.v1.';
 const ID = /^(?:[A-Za-z0-9_-]{12}|html-[a-z0-9]{5})$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const MAX_BYTES = 10 * 1024 * 1024;
-const FAST_PUBLISH_BYTES = 256 * 1024;
+const FAST_PUBLISH_BYTES = 900 * 1024;
 const CHARS_PER_CHUNK = 210_000;
 const jobs = new Map<string, {
   latest: FlowDocument; timer: number | null; work: Promise<void>;
@@ -37,21 +38,43 @@ export function readSiteRecord(documentId: string): SiteRecord | null {
   } catch { return null; }
 }
 function saveSiteRecord(documentId: string, record: SiteRecord): void {
-  localStorage.setItem(PREFIX + documentId, JSON.stringify(record));
+  // A quota failure here must not fail a publish that already committed
+  // server-side; safeLocalSet evicts redundant recovery copies and retries.
+  if (!safeLocalSet(PREFIX + documentId, JSON.stringify(record)))
+    console.warn('Flow could not persist the HTML site record locally.');
 }
 function signal(documentId: string, status: SiteStatus, error?: string) {
   window.dispatchEvent(new CustomEvent('flow-site-sync', {
     detail: { documentId, status, error },
   }));
 }
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 async function send(method: 'POST' | 'PUT' | 'DELETE', body: object) {
-  const response = await fetch('/api/site', {
-    method, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(60000),
-  });
-  const json = await response.json().catch(() => null) as { error?: string } | null;
-  if (!response.ok) throw new Error(json?.error || 'HTML publishing failed (' + response.status + ')');
-  return json;
+  // Chunk PUTs are idempotent (same version/index overwrites), so a transient
+  // network or 5xx failure retries instead of killing the whole publish.
+  // Previously one dropped chunk request failed the entire upload and left a
+  // meta record whose public link never loaded.
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch('/api/site', {
+        method, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(60000),
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await new Promise(resolve => window.setTimeout(resolve, 350 * 2 ** attempt));
+      continue;
+    }
+    const json = await response.json().catch(() => null) as { error?: string } | null;
+    if (response.ok) return json;
+    const error = new Error(json?.error || 'HTML publishing failed (' + response.status + ')');
+    if (!RETRYABLE_STATUS.has(response.status)) throw error;
+    lastError = error;
+    if (attempt < 3) await new Promise(resolve => window.setTimeout(resolve, 350 * 2 ** attempt));
+  }
+  throw lastError instanceof Error ? lastError : new Error('HTML publishing failed');
 }
 /** Verify that the actual public player route exists on this deployment.
  * Blob metadata alone cannot detect a missing Vercel SPA rewrite. */
@@ -65,9 +88,12 @@ async function verifyPublicRoute(id: string, signal?: AbortSignal): Promise<bool
 /** Never claim "Live" merely because a Blob was committed. */
 export async function verifyHostedHtml(id: string, signal?: AbortSignal): Promise<boolean> {
   if (!ID.test(id)) return false;
+  // Verification must be bounded: a stalled status/HEAD request previously
+  // left the share dialog on "Updating…" forever.
+  const bounded = signal ?? AbortSignal.timeout(10_000);
   const [response, routeReady] = await Promise.all([
-    fetch('/api/site?id=' + encodeURIComponent(id) + '&status=1', { method: 'GET', signal, cache: 'no-store' }),
-    verifyPublicRoute(id, signal),
+    fetch('/api/site?id=' + encodeURIComponent(id) + '&status=1', { method: 'GET', signal: bounded, cache: 'no-store' }),
+    verifyPublicRoute(id, bounded),
   ]);
   if (!response.ok) return false;
   const value = await response.json().catch(() => null) as { published?: boolean } | null;
@@ -88,7 +114,21 @@ function chunkText(source: string): string[] {
   }
   return chunks;
 }
+// At most two publishes upload at once. Boot queues a sync for every HTML
+// document; without a cap, dozens of chunk uploads saturate the connection
+// and serverless workers, starving the transfers that matter.
+let activePublishes = 0;
+const publishWaiters: Array<() => void> = [];
+async function withPublishSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (activePublishes >= 2) await new Promise<void>(resolve => { publishWaiters.push(resolve); });
+  activePublishes++;
+  try { return await run(); }
+  finally { activePublishes--; publishWaiters.shift()?.(); }
+}
 async function uploadSnapshot(doc: FlowDocument, record: SiteRecord) {
+  return withPublishSlot(() => uploadSnapshotNow(doc, record));
+}
+async function uploadSnapshotNow(doc: FlowDocument, record: SiteRecord) {
   const size = new Blob([doc.markdown]).size;
   if (size > MAX_BYTES) throw new Error('Cloud hosting supports HTML up to 10 MB. The local preview remains available.');
   if (size <= FAST_PUBLISH_BYTES && size > 0) {
@@ -101,8 +141,9 @@ async function uploadSnapshot(doc: FlowDocument, record: SiteRecord) {
   const version = crypto.randomUUID().replaceAll('-', '');
   let index = 0;
   // Bounded parallel requests avoid a single 10 MB Vercel request and avoid
-  // opening dozens of uploads at once on unreliable connections.
-  await Promise.all(Array.from({ length: Math.min(3, chunks.length) }, async () => {
+  // opening dozens of uploads at once on unreliable connections. Each chunk
+  // is idempotent and retried by send(), so parallelism stays safe.
+  await Promise.all(Array.from({ length: Math.min(6, chunks.length) }, async () => {
     while (index < chunks.length) {
       const current = index++;
       await send('PUT', { action: 'chunk', id: record.id, secret: record.secret,
@@ -183,7 +224,7 @@ export async function publishHtml(doc: FlowDocument): Promise<SiteRecord> {
         syncedVersion: ready ? doc.updatedAt : 0 };
       if (existing) {
         // Preserve the old publishing credentials for eventual revocation.
-        localStorage.setItem(LEGACY_PREFIX + doc.id, JSON.stringify(existing));
+        safeLocalSet(LEGACY_PREFIX + doc.id, JSON.stringify(existing));
       }
       saveSiteRecord(doc.id, record);
       if (ready) signal(doc.id, 'synced');

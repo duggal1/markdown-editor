@@ -1,5 +1,6 @@
 import { needsBackupRecovery, explicitBackupRecovery, missingBackupEntries, canRecoverBackupEntry, queueBackup, queueBackupDeletion, restoreBackup } from './backup';
 import { startupRecoveryMode } from './startupRecovery';
+import { evictLocalRecovery, safeLocalSet } from './safeStorage';
 import { restoreDocument } from './document';
 import { sameEmptyDraft } from './emptyDraft';
 import type { AccentTheme } from './accentTheme';
@@ -40,18 +41,52 @@ export function uid(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2);
 }
+let persistRequested = false;
 function database(): Promise<IDBDatabase> {
   if (!dbPromise) dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 2);
+    // Bounded open: a blocked upgrade must fail into the recovery paths
+    // instead of leaving the boot shell spinning with no deadline at all.
+    // Handlers are assigned before the timer is armed, and timer calls are
+    // guarded, so an exotic host without timers still opens normally.
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const disarm = () => { if (timer !== undefined) { try { globalThis.clearTimeout(timer); } catch { /* No timers in host. */ } } };
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('documents')) db.createObjectStore('documents', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('workspaces')) db.createObjectStore('workspaces', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('folders')) db.createObjectStore('folders', { keyPath: 'id' });
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || Error('IndexedDB unavailable'));
-    request.onblocked = () => reject(Error('Another tab is blocking the document database'));
+    request.onsuccess = () => {
+      if (settled) { try { request.result.close(); } catch { /* Already replaced by a retry. */ } return; }
+      settled = true;
+      disarm();
+      resolve(request.result);
+      // Ask the browser to exempt the workspace from best-effort eviction
+      // (Safari otherwise deletes IndexedDB under storage pressure). Once.
+      if (!persistRequested) {
+        persistRequested = true;
+        try { void navigator.storage?.persist?.().catch(() => { /* Dismissed or unsupported. */ }); } catch { /* Optional. */ }
+      }
+    };
+    request.onerror = () => {
+      if (settled) return;
+      settled = true;
+      disarm();
+      reject(request.error || Error('IndexedDB unavailable'));
+    };
+    request.onblocked = () => {
+      // Another tab holds an older version open during an upgrade. Keep the
+      // bounded wait below as the deadline instead of rejecting instantly.
+    };
+    try {
+      timer = globalThis.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(Error('Document database is taking too long to open'));
+      }, 15_000);
+    } catch { /* No timers in host: open remains unbounded but functional. */ }
   }).catch(error => { dbPromise = undefined; throw error; });
   return dbPromise!;
 }
@@ -117,7 +152,10 @@ export function readPrefs(): Partial<Preferences> {
   return readJson<Partial<Preferences>>(PREFS) || {};
 }
 export function savePrefs(prefs: Preferences): void {
-  try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch { /* Storage blocked. */ }
+  // Preferences carry the active document/workspace pointers that make the
+  // fast first-paint boot path possible; never let a full quota silently
+  // strand them (evict redundant recovery copies and retry once).
+  safeLocalSet(PREFS, JSON.stringify(prefs));
 }
 function newestDocument(...candidates: (FlowDocument | null)[]): FlowDocument | null {
   return candidates.reduce<FlowDocument | null>((best, candidate) =>
@@ -128,17 +166,39 @@ function readRecoveryFor(id: string): FlowDocument | null {
   const legacy = readJson<FlowDocument>(RECOVERY);
   return newestDocument(current, legacy?.id === id ? legacy : null);
 }
+// Newest recovery revision written this session, per document. Avoids parsing
+// the previous snapshot (up to 240 KB of JSON) on every autosave; only the
+// first save for a document in a tab checks storage for a newer copy left by
+// another tab or a crashed previous session.
+const recoveryWatermarks = new Map<string, number>();
 export function saveRecovery(doc: FlowDocument): void {
   // Large sources use the asynchronous primary IndexedDB commit. Never stringify
   // megabytes on the UI thread just to write a redundant emergency snapshot.
   if (doc.markdown.length > 240_000 || doc.asset) return;
+  const watermark = recoveryWatermarks.get(doc.id);
+  if (watermark !== undefined && watermark >= doc.updatedAt) return;
   try {
-    const previous = readRecoveryFor(doc.id);
-    if (previous && previous.updatedAt > doc.updatedAt) return;
-    localStorage.setItem(RECOVERY_PREFIX + doc.id, JSON.stringify(doc));
+    if (watermark === undefined) {
+      const previous = readRecoveryFor(doc.id);
+      if (previous && previous.updatedAt > doc.updatedAt) {
+        recoveryWatermarks.set(doc.id, previous.updatedAt);
+        return;
+      }
+    }
+    const key = RECOVERY_PREFIX + doc.id;
+    try {
+      localStorage.setItem(key, JSON.stringify(doc));
+    } catch {
+      // Quota full: other documents' recovery copies are redundant with
+      // IndexedDB. Evict them (keeping this one) and retry once.
+      evictLocalRecovery(key);
+      localStorage.setItem(key, JSON.stringify(doc));
+    }
+    recoveryWatermarks.set(doc.id, doc.updatedAt);
   } catch { /* IndexedDB remains primary. */ }
 }
 export function clearRecovery(id: string, throughUpdatedAt = Infinity): void {
+  if (throughUpdatedAt === Infinity) recoveryWatermarks.delete(id);
   try {
     const current = readJson<FlowDocument>(RECOVERY_PREFIX + id);
     if (current && current.updatedAt <= throughUpdatedAt) localStorage.removeItem(RECOVERY_PREFIX + id);

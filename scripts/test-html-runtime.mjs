@@ -72,7 +72,7 @@ assert.equal((await mockRequest('GET', {}, { id: quick.body.id, raw: '1' })).htm
   'Inline publishing must preserve the original HTML verbatim.');
 assert.equal((await mockRequest('POST', { html: '' })).status, 413,
   'Empty inline publishing must fail.');
-assert.equal((await mockRequest('POST', { html: 'x'.repeat(256 * 1024 + 1) })).status, 413,
+assert.equal((await mockRequest('POST', { html: 'x'.repeat(900 * 1024 + 1) })).status, 413,
   'Oversized inline requests must use the existing chunked upload path.');
 const nextQuickHtml = quickHtml.replace('Ready', 'Updated');
 assert.equal((await mockRequest('PUT', { id: quick.body.id, secret: 'invalid', action: 'inline', html: nextQuickHtml })).status, 403);
@@ -219,7 +219,7 @@ assert.match(hosting, /encodeURIComponent\(id\);/,
   'Copied public URLs must not append the broken trailing slash.');
 assert.match(hosting, /method: 'HEAD', signal, cache: 'no-store'/,
   'Status verification must check the public entrypoint, not just Blob metadata.');
-assert.match(hosting, /FAST_PUBLISH_BYTES = 256 \* 1024/,
+assert.match(hosting, /FAST_PUBLISH_BYTES = 900 \* 1024/,
   'Keep a single round trip for the normal small HTML case.');
 assert.match(hosting, /\{ html: doc\.markdown \} : \{\}/,
   'The client must use inline publish for small HTML and chunk uploads for large files.');

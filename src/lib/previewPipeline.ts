@@ -69,9 +69,22 @@ export function immediatePreview(source: string): PreparedPreview {
 const inFlight = new Map<number, {
   resolve: (value: PreparedPreview) => void;
   reject: (error: Error) => void;
+  timer: number;
 }>();
 let previewWorker: Worker | null = null;
 let nextRequest = 0;
+// A worker that never replies (killed, stuck on pathological input, stale
+// chunk after a deploy) must not strand the preview on "Preparing…" forever.
+// Every request is bounded; on timeout the worker is replaced and the caller
+// falls back to building sections synchronously.
+const WORKER_TIMEOUT_MS = 10_000;
+
+function killWorker() {
+  for (const task of inFlight.values()) { window.clearTimeout(task.timer); task.reject(new Error('Preview worker unavailable')); }
+  inFlight.clear();
+  previewWorker?.terminate();
+  previewWorker = null;
+}
 
 function availableWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null;
@@ -84,16 +97,12 @@ function availableWorker(): Worker | null {
       const request = inFlight.get(event.data.requestId);
       if (!request) return;
       inFlight.delete(event.data.requestId);
+      window.clearTimeout(request.timer);
       // Source is held only by the promise closure, not copied back by worker.
       request.resolve({ source: '', chunks: event.data.chunks, firstLines: event.data.firstLines,
         continuations: event.data.continuations, sourceLineMaps: event.data.sourceLineMaps });
     };
-    worker.onerror = () => {
-      for (const task of inFlight.values()) task.reject(new Error('Preview worker unavailable'));
-      inFlight.clear();
-      worker.terminate();
-      previewWorker = null;
-    };
+    worker.onerror = () => killWorker();
     previewWorker = worker;
     return worker;
   } catch { return null; }
@@ -117,9 +126,18 @@ async function prepare(source: string): Promise<PreparedPreview> {
   const requestId = ++nextRequest;
   try {
     const payload = await new Promise<PreparedPreview>((resolve, reject) => {
-      inFlight.set(requestId, { resolve, reject });
+      const timer = window.setTimeout(() => {
+        inFlight.delete(requestId);
+        killWorker();
+        reject(new Error('Preview worker timed out'));
+      }, WORKER_TIMEOUT_MS);
+      inFlight.set(requestId, { resolve, reject, timer });
       try { worker.postMessage({ requestId, source }); }
-      catch (error) { inFlight.delete(requestId); reject(error instanceof Error ? error : new Error('Preview worker failed')); }
+      catch (error) {
+        inFlight.delete(requestId);
+        window.clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('Preview worker failed'));
+      }
     });
     return cachePreview({ ...payload, source });
   } catch {
