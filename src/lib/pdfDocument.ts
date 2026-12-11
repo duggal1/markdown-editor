@@ -118,7 +118,7 @@ export function highlightedCode(raw: string, language = ''): PdfPart[] {
     html = recognized && hljs.getLanguage(recognized)
       ? hljs.highlight(raw, { language: recognized, ignoreIllegals: true }).value
       : lang ? raw.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        : hljs.highlightAuto(raw, ['javascript', 'typescript', 'python', 'json', 'bash', 'xml', 'css']).value;
+        : hljs.highlightAuto(raw, ['javascript', 'typescript', 'python', 'json', 'yaml', 'bash', 'xml', 'css']).value;
   } catch { return [raw]; }
   const spans: PdfPart[] = [];
   const styles: string[] = [];

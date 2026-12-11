@@ -7,7 +7,7 @@ import { languages } from '@codemirror/language-data';
 import { indentWithTab, insertNewline } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { detectRawCode, type CodeLanguage } from '../lib/code';
+import { detectRawCode } from '../lib/code';
 import { bulkInsertionBoundary, finishBulkInsertion, formatPlainTextAsMarkdown, shouldAutoFormatPaste } from '../lib/autoMarkdown';
 import { formatMarkdownAction, WORKER_THRESHOLD } from '../lib/autoMarkdownAction';
 import { formatBulkTransaction } from '../lib/autoMarkdownInput';
@@ -148,7 +148,7 @@ function MarkdownEditor({
     if (!mount.current) return;
     const languageSlot = new Compartment();
     const gutterSlot = new Compartment();
-    let activeLanguage: CodeLanguage | null = null;
+    let activeLanguage: string | null = null;
     let request = 0;
     let languageTimer: number | undefined;
     let pendingText: Text | null = null;
@@ -189,9 +189,10 @@ function MarkdownEditor({
       });
     };
     const setLanguage = (source: string) => {
-      // A damaged HTML/Python paste still needs a code gutter and highlighting
-      // before the user clicks Auto Fix. Other languages use existing detection.
-      const language = fileLanguage === 'html' || fileLanguage === 'python' || fileLanguage === 'svg'
+      // An explicit file language always wins (damaged HTML/Python pastes
+      // still need a gutter before Auto Fix; YAML/JSON files must not fall
+      // back to Markdown highlighting). Unlabelled text uses detection.
+      const language = fileLanguage && fileLanguage !== 'markdown'
         ? fileLanguage : detectRawCode(source) || repairLanguage(source);
       view.dom.classList.toggle('raw-code', Boolean(language));
       if (language === activeLanguage) return;

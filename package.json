@@ -29,7 +29,8 @@
     "test:postgres": "node scripts/test-postgres-storage.mjs",
     "test:tokens": "node --import tsx scripts/test-tokenizer.mjs",
     "test:sync": "node scripts/test-sync.mjs",
-    "test:spreadsheet": "node --import tsx scripts/test-spreadsheet.mjs"
+    "test:spreadsheet": "node --import tsx scripts/test-spreadsheet.mjs",
+    "test:data": "node --import tsx scripts/test-data-format.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",

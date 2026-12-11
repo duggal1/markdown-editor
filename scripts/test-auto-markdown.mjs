@@ -8,11 +8,20 @@ const original = readFileSync(new URL('../src/lib/autoMarkdown.ts', import.meta.
 const js = ts.transpileModule(original, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+const dataModule = { exports: {} };
+runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/dataFormat.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+  module: dataModule, exports: dataModule.exports,
+  require: () => { throw new Error('dataFormat must stay dependency-free'); },
+});
 const codeModule = { exports: {} };
 const codeSource = readFileSync(new URL('../src/lib/code.ts', import.meta.url), 'utf8');
 runInNewContext(ts.transpileModule(codeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
   module: codeModule, exports: codeModule.exports,
-  require: name => { if (name === './htmlPreview') return { looksLikeHtml: () => false }; throw new Error(name); },
+  require: name => {
+    if (name === './htmlPreview') return { looksLikeHtml: () => false };
+    if (name === './dataFormat') return dataModule.exports;
+    throw new Error(name);
+  },
 });
 const module = { exports: {} };
 runInNewContext(js, {

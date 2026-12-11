@@ -1,6 +1,7 @@
 import { looksLikeHtml } from './htmlPreview';
+import { looksLikeJson, looksLikeYaml } from './dataFormat';
 
-export type CodeLanguage = 'swift' | 'typescript' | 'javascript' | 'python' | 'rust' | 'go' | 'json' | 'css' | 'xml' | 'svg' | 'html' | 'sql' | 'bash';
+export type CodeLanguage = 'swift' | 'typescript' | 'javascript' | 'python' | 'rust' | 'go' | 'json' | 'yaml' | 'css' | 'xml' | 'svg' | 'html' | 'sql' | 'bash';
 
 
 /** Strong statement evidence, rather than identifiers mentioned in prose. */
@@ -241,15 +242,16 @@ export function detectRawCode(source: string): CodeLanguage | null {
   if (looksLikeHtml(text)) return 'html';
   if (text.length < 16) return null;
   const head = text.slice(0, 12000);
+  // Structured data before the prose guard: YAML keys read as prose lines,
+  // and comment/trailing-comma JSON fails a strict parse.
+  if (looksLikeJson(text)) return 'json';
+  if (looksLikeYaml(head)) return 'yaml';
   if (startsWithDocumentProse(head)) return null;
   // Ordinary Markdown, including fenced code, should stay Markdown.
   if (/^\s*`{3,}/m.test(head) || /^\s*#{1,6}\s+(?!Preview\b)/m.test(head)
       || /^\s*[-*+]\s+\S/m.test(head) || /^\s*>\s+\S/m.test(head)) return null;
   if (/(?:^|\n)\s*(?:#Preview\b|import\s+SwiftUI\b|struct\s+\w+\s*:\s*View\b|\bCGPoint\s*\(|\bPath\s*\{|\b\.preferredColorScheme\s*\()/m.test(head)
       || (head.includes('func ') && head.includes('let ') && /\b(?:var|struct|class)\b/.test(head))) return 'swift';
-  if (/^\s*[{[]/.test(head)) {
-    try { JSON.parse(text); return 'json'; } catch { /* more likely code */ }
-  }
   if (/^\s*(?:import\s+\w+|from\s+\w+\s+import|def\s+\w+\s*\(|class\s+\w+\s*:)/m.test(head)
       && /:\s*(?:\n|#)|\bself\.|\bprint\(/.test(head)) return 'python';
   if (/\bfn\s+\w+\s*\(|\blet\s+mut\s+\w+|\bimpl\s+\w+\s*\{/.test(head)) return 'rust';

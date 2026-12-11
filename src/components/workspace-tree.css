@@ -259,12 +259,16 @@
 .flow-file-glyph.kind-html { color:#f97316; }
 .flow-file-glyph.kind-image { color:#a855f7; }
 .flow-file-glyph.kind-pdf { color:#f43f5e; }
+.flow-file-glyph.kind-json { color:#eab308; }
+.flow-file-glyph.kind-yaml { color:#fb7185; }
 .flow-file-glyph.kind-code { color:#3b82f6; }
 :root[data-theme='light'] .flow-file-glyph.kind-csv { color:#15803d; }
 :root[data-theme='light'] .flow-file-glyph.kind-excel { color:#166534; }
 :root[data-theme='light'] .flow-file-glyph.kind-html { color:#c2410c; }
 :root[data-theme='light'] .flow-file-glyph.kind-image { color:#7e22ce; }
 :root[data-theme='light'] .flow-file-glyph.kind-pdf { color:#be123c; }
+:root[data-theme='light'] .flow-file-glyph.kind-json { color:#a16207; }
+:root[data-theme='light'] .flow-file-glyph.kind-yaml { color:#e11d48; }
 :root[data-theme='light'] .flow-file-glyph.kind-code { color:#1d4ed8; }
 .private-page-row.is-drop,.workspace-root-row.is-drop,.private-root-drop.is-drop { background:color-mix(in srgb,var(--flow-accent) 15%,var(--surface)); outline:1px solid var(--flow-accent); outline-offset:-1px; }
 .flow-drag-overlay { border:0; box-shadow:none; cursor:grabbing; }

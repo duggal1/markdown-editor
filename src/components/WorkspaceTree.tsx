@@ -63,6 +63,8 @@ function FileGlyph({ doc }: { doc: FlowDocument }) {
     html: 'M3 2h6l4 4v8H3z M9 2v4h4 M6 8l-2 2 2 2m4-4 2 2-2 2',
     image: 'M2 3h12v10H2z M2 11l4-4 3 3 2-2 3 3 M10 5h.1',
     pdf: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 9h6m-6 2h4',
+    json: 'M6.5 2.5C5 2.5 4.2 3.4 4.2 5v2.1c0 .9-.6 1.4-1.7 1.4 1.1 0 1.7.5 1.7 1.4V12c0 1.6.8 2.5 2.3 2.5 M9.5 2.5c1.5 0 2.3.9 2.3 2.5v2.1c0 .9.6 1.4 1.7 1.4-1.1 0-1.7.5-1.7 1.4V12c0 1.6-.8 2.5-2.3 2.5',
+    yaml: 'M6.5 3.5h7M6.5 8h7M6.5 12.5h7 M2.8 3.5h.1M2.8 8h.1M2.8 12.5h.1',
     code: 'M3 2h6l4 4v8H3z M9 2v4h4 M5 8l-1.5 2L5 12m6-4 1.5 2L11 12 M9 7l-2 6'
   };
   return <svg className={'workspace-glyph flow-file-glyph kind-'+kind} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]}/></svg>;

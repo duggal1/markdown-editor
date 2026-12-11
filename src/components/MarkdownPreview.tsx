@@ -21,6 +21,7 @@ import hljs from 'highlight.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Icon, type IconName } from './Icons';
 import { detectRawCode, repairMixedCode } from '../lib/code';
+import DataPreview from './DataPreview';
 import { cachedPreview, immediatePreview, preparePreview, type PreparedPreview } from '../lib/previewPipeline';
 
 const safeMarkdownHtml = {
@@ -216,11 +217,11 @@ const snippetLanguages: Record<string, { label: string; icon: IconName }> = {
   javascript: { label: 'JavaScript', icon: 'fileJs' }, jsx: { label: 'JSX', icon: 'fileJs' },
   typescript: { label: 'TypeScript', icon: 'fileTs' }, tsx: { label: 'TSX', icon: 'fileTs' },
   html: { label: 'HTML', icon: 'fileHtml' }, sql: { label: 'SQL', icon: 'database' },
-  css: { label: 'CSS', icon: 'code' }, json: { label: 'JSON', icon: 'code' },
+  css: { label: 'CSS', icon: 'code' }, json: { label: 'JSON', icon: 'braces' },
   python: { label: 'Python', icon: 'code' }, bash: { label: 'Bash', icon: 'terminal' },
   swift: { label: 'Swift', icon: 'code' }, rust: { label: 'Rust', icon: 'code' },
   go: { label: 'Go', icon: 'code' }, xml: { label: 'XML', icon: 'code' },
-  markdown: { label: 'Markdown', icon: 'file' }, yaml: { label: 'YAML', icon: 'file' },
+  markdown: { label: 'Markdown', icon: 'file' }, yaml: { label: 'YAML', icon: 'list' },
 };
 function CodeLanguageLabel({ rawLanguage }: { rawLanguage: string }) {
   const raw = rawLanguage.toLowerCase();
@@ -608,7 +609,7 @@ function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, accent = 
         return;
       }
       if (detected) {
-        const content = scroll.querySelector<HTMLElement>('.code-block');
+        const content = scroll.querySelector<HTMLElement>('.code-block, .data-preview');
         if (content) scroll.scrollTop = Math.max(0,
           content.offsetTop + (line / Math.max(1, total)) * content.offsetHeight - scroll.clientHeight * 0.25);
         return;
@@ -631,6 +632,11 @@ function MarkdownPreview({ markdown, sourceLanguage, scrollRef, theme, accent = 
       ? <article className="markdown-preview preview-is-svg"><SvgCanvas source={value} /></article>
     : html
       ? <HtmlCanvas source={value} scrollRef={scrollRef} />
+    : detected === 'json' || detected === 'yaml'
+      ? <article className="markdown-preview preview-is-data">
+          <DataPreview source={value} kind={detected}
+            renderSource={(code, language) => <CodeBlock code={code} rawLanguage={language} />} />
+        </article>
     : detected
       ? <article className="markdown-preview preview-is-code">
           <CodeBlock code={value} rawLanguage={detected} />

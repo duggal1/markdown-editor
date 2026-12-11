@@ -7,6 +7,11 @@ const source = name => readFileSync(new URL('../src/lib/' + name, import.meta.ur
 const transpile = value => ts.transpileModule(value, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+const data = { exports: {} };
+runInNewContext(transpile(source('dataFormat.ts')), {
+  module: data, exports: data.exports,
+  require: () => { throw new Error('dataFormat must stay dependency-free'); },
+});
 const code = { exports: {} };
 runInNewContext(transpile(source('code.ts')), {
   module: code, exports: code.exports,
@@ -14,6 +19,7 @@ runInNewContext(transpile(source('code.ts')), {
     if (name === './htmlPreview') return {
       looksLikeHtml: text => /^\s*(?:<!doctype html|<html\b|<p\b)/i.test(text),
     };
+    if (name === './dataFormat') return data.exports;
     throw new Error('Unexpected import ' + name);
   },
 });

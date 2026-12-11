@@ -14,10 +14,15 @@ runInNewContext(transpile('src/lib/previewChunks.ts'), {
   module: chunks, exports: chunks.exports,
 });
 
+const dataModule = { exports: {} };
+runInNewContext(transpile('src/lib/dataFormat.ts'), {
+  module: dataModule, exports: dataModule.exports,
+  require: () => { throw new Error('dataFormat must stay dependency-free'); },
+});
 const codeModule = { exports: {} };
 runInNewContext(transpile('src/lib/code.ts'), {
   module: codeModule, exports: codeModule.exports,
-  require: () => ({ looksLikeHtml: () => false }),
+  require: name => name === './dataFormat' ? dataModule.exports : { looksLikeHtml: () => false },
 });
 
 const pipeline = { exports: {} };
