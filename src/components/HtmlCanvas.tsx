@@ -11,7 +11,7 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
   const [ready, setReady] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(source);
-  latest.current = source;
+  useLayoutEffect(() => { latest.current = source; }, [source]);
   // A canvas that initializes at zero size may stay blank forever. Wait for
   // the real viewport rather than requiring a user to reload the page.
   // Width is the "lane is open" signal: a collapsed preview pane reports
@@ -42,8 +42,9 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
     observer = new ResizeObserver(check);
     observer.observe(node);
     if (embedded && typeof IntersectionObserver !== 'undefined') {
-      visibility = new IntersectionObserver(([entry]) => {
-        visible = Boolean(entry?.isIntersecting && entry.intersectionRatio > 0);
+      visibility = new IntersectionObserver(entries => {
+        const entry = entries[entries.length - 1];
+        visible = Boolean(entry?.isIntersecting);
         if (visible) check();
       });
       visibility.observe(node);
