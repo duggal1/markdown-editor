@@ -45,7 +45,7 @@ const DrawPage = lazyPage(() => import('./draw/DrawPage'));
 const SharedPage = lazyPage(() => import('./components/SharedPage'));
 const HtmlPlayPage = lazyPage(() => import('./components/HtmlPlayPage'));
 const route = window.location.pathname.replace(/\/+$/, '') || '/';
-const Page = route === '/draw' ? DrawPage : route.startsWith('/s/') ? SharedPage
+const Page = (route === '/draw' || (window.location.hostname === 'draw.finrow.pro' && route === '/')) ? DrawPage : route.startsWith('/s/') ? SharedPage
   : route.startsWith('/slug/') || route.startsWith('/play/') ? HtmlPlayPage : App;
 
 // A rendering exception must never leave an unexplained white screen.

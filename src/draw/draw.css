@@ -680,3 +680,9 @@
 .draw-review-toggle[aria-checked=true] .jev-switch-track { background:var(--draw-accent); }
 .draw-review-toggle[aria-checked=true] .jev-switch-track i { background:white; transform:translateX(11px); }
 @media(prefers-reduced-motion:reduce) { .jev-switch-track i { transition:none; } }
+
+.draw-crop-controls {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;flex:none;background:var(--draw-panel)}
+.draw-crop-controls label{display:flex;align-items:center;gap:6px;color:var(--draw-muted);font-size:11px}
+.draw-crop-controls input{width:82px;border:0;background:var(--draw-hover);color:var(--draw-strong);border-radius:6px;padding:5px 7px;font:inherit}
+.draw-crop-canvas{cursor:crosshair}
+@media(min-width:801px){.draw-image-item{content-visibility:auto;contain-intrinsic-size:auto 61px}}

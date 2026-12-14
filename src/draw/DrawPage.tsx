@@ -4,6 +4,8 @@ import { reviewScreenshot, type ReviewFinding } from './review';
 import { drawAnnotation, hitTestAnnotation, renderExport, type Annotation, type AnnotationHit, type ArrowAnnotation, type ArrowStyle, type OutputFormat, type Point, type TextAnnotation } from './annotations';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { FlowMark, Icon } from '../components/Icons';
+import {useArrowPreferences,arrowStyles} from './useArrowPreferences';
+import {arrowCrop,cropBetween,validCrop,type Crop} from './crop';
 import './draw.css';
 
 type ImageItem = { id: string; name: string; file: File; url: string };
@@ -11,7 +13,7 @@ type Drawing = { pointerId: number; imageId: string; arrow: ArrowAnnotation };
 type TextDraft = { imageId: string; x: number; y: number; color: string; value: string; editIndex?: number };
 type Selection = { imageId: string; index: number };
 type Move = { pointerId: number; imageId: string; index: number; part: AnnotationHit['part']; start: Point; original: Annotation; current: Annotation; moved: boolean };
-type Tool = 'select' | 'arrow' | 'text';
+type Tool = 'select' | 'arrow' | 'text' | 'crop';
 type Fit = { width: number; height: number };
 type Pan = { pointerId: number; x: number; y: number; left: number; top: number };
 type Pinch = { distance: number; x: number; y: number };
@@ -77,6 +79,7 @@ function packZip(entries: ZipEntry[]): Promise<Blob> {
 }
 
 function ArrowStylePreview({ style }: { style: ArrowStyle }) {
+  if (style === 'hairline' || style === 'thin-curve' || style === 'double') return <svg aria-hidden="true" viewBox="0 0 52 24" width="39" height="19" fill="none" stroke="currentColor" strokeWidth=".9" strokeLinecap="round" strokeLinejoin="round"><path d={style==='thin-curve'?'M4 20Q28 24 47 4M38 6l9-2-2 9':style==='double'?'M4 20 47 4M38 3l9 1-5 8M9 12l-5 8 9 1':'M4 20 47 4M38 3l9 1-5 8'}/></svg>;
   if (style === 'sketch' || style === 'curve' || style === 'marker') return <svg aria-hidden="true" viewBox="0 0 52 24" width="39" height="19" fill="none" stroke="currentColor" strokeWidth={style === 'marker' ? 3.5 : 2} strokeLinecap="round" strokeLinejoin="round">
     <path d={style === 'marker' ? 'M5 19 46 5M34 4l12 1-5 12' : 'M4 20Q28 25 46 5M33 7l13-2-3 12'}/>
   </svg>;
@@ -97,9 +100,12 @@ export default function DrawPage() {
   const [index, setIndex] = useState(0);
   const [annotations, setAnnotations] = useState<Record<string, Annotation[]>>({});
   const [tool, setTool] = useState<Tool>('arrow');
-  const [arrowStyle, setArrowStyle] = useState<ArrowStyle>('sketch');
+  const {arrowStyle,setArrowStyle,color,setColor}=useArrowPreferences();
   const [styleOpen, setStyleOpen] = useState(false);
-  const [color, setColor] = useState(COLORS[0]);
+  const [crops,setCrops]=useState<Record<string,Crop>>({});
+  const cropsRef=useRef<Record<string,Crop>>({});
+  const cropDrag=useRef<{id:string;pointerId:number;start:Point;current:Crop}|null>(null);
+  const [outputWidth,setOutputWidth]=useState('');
   const [format, setFormat] = useState<OutputFormat>('webp');
   const [projectName, setProjectName] = useState(initialName);
   const [reviewIntent, setReviewIntent] = useState('');
@@ -206,8 +212,8 @@ export default function DrawPage() {
     // Retessellate the vector annotations at the *zoomed* display density.
     // Keep a hard pixel budget so huge screenshots do not exhaust GPU memory.
     const density = Math.min(3, devicePixelRatio || 1) * zoomRef.current;
-    const rasterScale = Math.min(density, 8192 / width, 8192 / height,
-      Math.sqrt(24_000_000 / (width * height)));
+    const rasterScale = Math.min(density, 4096 / width, 4096 / height,
+      Math.sqrt(4_000_000 / (width * height)));
     const pixelWidth = Math.max(1, Math.round(width * rasterScale));
     const pixelHeight = Math.max(1, Math.round(height * rasterScale));
     if (element.width !== pixelWidth || element.height !== pixelHeight) {
@@ -254,6 +260,13 @@ export default function DrawPage() {
     }
     if (draftArrow.current && drawn.current?.imageId === image.id) {
       drawAnnotation(ctx, draftArrow.current, width, height);
+    }
+    const crop=cropDrag.current?.id===image.id?cropDrag.current.current:cropsRef.current[image.id];
+    if(crop){
+      const x=crop.left*width,y=crop.top*height,w=(crop.right-crop.left)*width,h=(crop.bottom-crop.top)*height;
+      ctx.save();ctx.fillStyle='rgba(0,0,0,.48)';
+      ctx.fillRect(0,0,width,y);ctx.fillRect(0,y,x,h);ctx.fillRect(x+w,y,width-x-w,h);ctx.fillRect(0,y+h,width,height-y-h);
+      ctx.strokeStyle='#fff';ctx.lineWidth=1/zoomRef.current;ctx.strokeRect(x,y,w,h);ctx.restore();
     }
   }, []);
 
@@ -545,7 +558,20 @@ export default function DrawPage() {
     selectAnnotation(null);
   }
 
+  function changeCrops(next:Record<string,Crop>){
+    cropsRef.current=next;setCrops(next);exportCache.current.clear();downloaded.current=false;requestPaint();
+  }
+  function cropToArrows(all=false){
+    const next={...cropsRef.current};let found=0;
+    for(const item of all?images:active?[active]:[]){
+      const crop=arrowCrop(annotationsRef.current[item.id]||[]);
+      if(crop){next[item.id]=crop;found++;}
+    }
+    if(!found){setError('Add an arrow before cropping to annotations.');return;}
+    changeCrops(next);setError('');
+  }
   function select(nextIndex: number) {
+    cropDrag.current=null;
     commitText();
     drawn.current = null;
     draftArrow.current = null;
@@ -583,6 +609,7 @@ export default function DrawPage() {
     const at = images.findIndex(item => item.id === id);
     if (at === -1) return;
     const removed = images[at];
+    const nextCrops={...cropsRef.current};delete nextCrops[id];changeCrops(nextCrops);
     cancelText();
     if (selectedRef.current?.imageId === id) selectAnnotation(null);
     moveRef.current = null;
@@ -614,7 +641,7 @@ export default function DrawPage() {
     const key = item.id + ':' + as;
     const previous = exportCache.current.get(key);
     if (previous) return previous;
-    const file = await renderExport(item.url, annotationsRef.current[item.id] || [], as);
+    const file = await renderExport(item.url, annotationsRef.current[item.id] || [], as,.92,cropsRef.current[item.id],Number(outputWidth)||undefined);
     exportCache.current.set(key, file);
     while (exportCache.current.size > 8) {
       const oldest = exportCache.current.keys().next().value;
@@ -660,6 +687,11 @@ export default function DrawPage() {
   }
 
   function start(event: PointerEvent<HTMLCanvasElement>) {
+    if(tool==='crop'){
+      if(!activeRef.current||!event.isPrimary||event.button!==0||busy||reviewing||singleBusyId)return;
+      const origin=point(event);cropDrag.current={id:activeRef.current.id,pointerId:event.pointerId,start:origin,current:cropBetween(origin,origin)};
+      event.currentTarget.setPointerCapture(event.pointerId);requestPaint();return;
+    }
     const item = activeRef.current;
     if (!item || (event.pointerType === 'mouse' && event.button !== 0 &&
       event.button !== 1)) return;
@@ -723,6 +755,9 @@ export default function DrawPage() {
   }
 
   function move(event: PointerEvent<HTMLCanvasElement>) {
+    const crop=cropDrag.current;
+    if(crop?.pointerId===event.pointerId){crop.current=cropBetween(crop.start,point(event));requestPaint();return;}
+    if(tool==='crop')return;
     if (event.pointerType === 'touch' && touchPoints.current.has(event.pointerId)) {
       touchPoints.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (touchPoints.current.size > 1) {
@@ -779,6 +814,14 @@ export default function DrawPage() {
   }
 
   function finish(event: PointerEvent<HTMLCanvasElement>, cancelled = false) {
+    const crop=cropDrag.current;
+    if(crop?.pointerId===event.pointerId){
+      cropDrag.current=null;
+      if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
+      const next=cropBetween(crop.start,point(event));
+      if(!cancelled&&validCrop(next))changeCrops({...cropsRef.current,[crop.id]:next});
+      requestPaint();return;
+    }
     if (event.pointerType === 'touch') {
       touchPoints.current.delete(event.pointerId);
       if (touchPoints.current.size < 2) pinch.current = null;
@@ -888,7 +931,7 @@ export default function DrawPage() {
             if (annotationsRef.current[item.id] !== before) { conflicts++; continue; }
             const next: Annotation[] = [...(before || []).filter(note => note.kind !== 'arrow' || !note.review)];
             for (const finding of findings) {
-              next.push({ kind: 'arrow', color, style: 'sketch', ...finding.arrow,
+              next.push({ kind: 'arrow', color, style: arrowStyle, ...finding.arrow,
                 review: { issue: finding.issue, probability: finding.probability, confidence: finding.confidence, intent } });
             }
             if (findings.length || (before || []).some(note => note.kind === 'arrow' && note.review)) {
@@ -963,7 +1006,7 @@ export default function DrawPage() {
   return <div className="draw-page" data-draw-theme={drawTheme}>
     <header className="draw-header">
       <div className="draw-heading">
-        <a href="/" className="draw-back" aria-label="Back to Flow"><Icon name="back" size={17} /></a>
+        <a href={location.hostname==='draw.finrow.pro'?'https://finrow.pro':'/'} className="draw-back" aria-label="Back to Flow"><Icon name="back" size={17} /></a>
         <span className="draw-wordmark"><span className="draw-logo"><FlowMark size={22} /></span>Draw</span>
         <span className="draw-heading-separator" aria-hidden="true" />
         <label className="draw-project-label" htmlFor="draw-project">Project name</label>
@@ -995,7 +1038,7 @@ export default function DrawPage() {
     {reviewOpen && <section className="draw-review-panel" aria-label="AI screenshot review">
       <div className="draw-review-heading"><strong>Review with Jev</strong><span>Experimental · screenshots are sent to TypeSafe only when you run review.</span></div>
       <textarea aria-label="What should the AI review?" value={reviewIntent} maxLength={1500}
-        onChange={event => setReviewIntent(event.target.value)} placeholder="What needs fixing? e.g. alignment, clipping, broken spacing, visible error states." disabled={reviewing}/>
+        onChange={event => setReviewIntent(event.target.value)} placeholder="Ask Jev (optional)" disabled={reviewing}/>
       <div className="draw-review-actions">
         <input type="password" autoComplete="off" aria-label="Private Draw access key" placeholder="Private access key" value={reviewKey} onChange={event => setReviewKey(event.target.value)} disabled={reviewing}/>
         <button className="draw-button draw-button-primary" type="button" disabled={!images.length || busy || !!singleBusyId || (!reviewing && !reviewKey.trim())}
@@ -1024,24 +1067,24 @@ export default function DrawPage() {
             <button type="button" className="draw-image-item-select"
               onClick={() => select(i)} aria-current={index === i ? 'true' : undefined}
               title={item.name} aria-label={'Open ' + filename(projectName, item, i, format)}>
-              <img src={item.url} alt="" loading="lazy" decoding="async" />
+              <img src={item.url} alt="" loading="lazy" decoding="async" fetchPriority="low" />
               <span className="draw-image-item-info">
                 <span className="draw-image-item-name">{item.name}</span>
                 <span className="draw-image-item-count">{(annotations[item.id] || []).length} note{(annotations[item.id] || []).length === 1 ? '' : 's'}</span>
               </span>
             </button>
             <div className="draw-image-item-actions">
-              <motion.button {...hoverMotion} type="button" className="draw-image-item-action"
+              <button type="button" className="draw-image-item-action"
                 disabled={busy || !!singleBusyId || reviewing}
                 aria-label={'Download ' + filename(projectName, item, i, format)}
                 title={'Download ' + filename(projectName, item, i, format)}
                 onClick={() => { void downloadSingle(item); }}>
                 {singleBusyId === item.id ? '…' : <Icon name="download" size={14} />}
-              </motion.button>
-              <motion.button {...hoverMotion} type="button" className="draw-image-item-action draw-image-remove"
+              </button>
+              <button type="button" className="draw-image-item-action draw-image-remove"
                 disabled={busy || !!singleBusyId || reviewing}
                 aria-label={'Remove ' + item.name} title={'Remove ' + item.name}
-                onClick={() => removeImage(item.id)}><Icon name="close" size={14} /></motion.button>
+                onClick={() => removeImage(item.id)}><Icon name="close" size={14} /></button>
             </div>
           </div>)}
           {!images.length && <span className="draw-rail-empty">No screenshots yet.</span>}
@@ -1057,6 +1100,7 @@ export default function DrawPage() {
             <motion.button {...hoverMotion} type="button" className={'draw-tool' + (tool === 'arrow' ? ' is-active' : '')}
               aria-pressed={tool === 'arrow'}
               onClick={() => { commitText(); setTool('arrow'); }}><Icon name="arrowUpRight" size={15} /> <span>Arrow</span></motion.button>
+            <button type="button" className={'draw-tool'+(tool==='crop'?' is-active':'')} aria-pressed={tool==='crop'} disabled={!active||busy||reviewing||!!singleBusyId} onClick={()=>{commitText();selectAnnotation(null);setTool('crop');}}>Crop</button>
             <motion.button {...hoverMotion} type="button" className={'draw-tool' + (tool === 'text' ? ' is-active' : '')}
               aria-pressed={tool === 'text'} onClick={() => setTool('text')}>
               <Icon name="text" size={15} /> <span>Text</span></motion.button>
@@ -1070,7 +1114,7 @@ export default function DrawPage() {
               aria-label={'Arrow style: ' + arrowStyle}
               onClick={() => { commitText(); setTool('arrow'); setStyleOpen(open => !open); }}>
               <ArrowStylePreview style={arrowStyle} />
-              <span>{({ sketch: 'Sketch', solid: 'Solid', line: 'Open', fine: 'Fine', curve: 'Curve', marker: 'Marker' } as const)[arrowStyle]}</span>
+              <span>{({hairline:'Hairline','thin-curve':'Thin curve',double:'Double',sketch:'Sketch',solid:'Solid',line:'Open',fine:'Fine',curve:'Curve',marker:'Marker'} as const)[arrowStyle]}</span>
               <span className="draw-style-chevron" aria-hidden="true">⌄</span>
             </motion.button>
             <AnimatePresence>
@@ -1078,13 +1122,13 @@ export default function DrawPage() {
                 initial={reducedMotion ? false : { opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }}
                 transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}>
-                {(['sketch', 'solid', 'line', 'fine', 'curve', 'marker'] as ArrowStyle[]).map(style =>
+                {arrowStyles.map(style =>
                   <button key={style} type="button" role="menuitemradio"
                     aria-checked={arrowStyle === style}
                     className={arrowStyle === style ? 'is-selected' : ''}
                     onClick={() => chooseArrowStyle(style)}>
                     <ArrowStylePreview style={style} />
-                    <span>{({ sketch: 'Sketch arrow', solid: 'Solid arrow', line: 'Open arrow', fine: 'Fine arrow', curve: 'Curved arrow', marker: 'Marker arrow' } as const)[style]}</span>
+                    <span>{({hairline:'Hairline arrow','thin-curve':'Thin curved arrow',double:'Double-ended arrow',sketch:'Sketch arrow',solid:'Solid arrow',line:'Open arrow',fine:'Fine arrow',curve:'Curved arrow',marker:'Marker arrow'} as const)[style]}</span>
                   </button>)}
               </motion.div>}
             </AnimatePresence>
@@ -1142,6 +1186,13 @@ export default function DrawPage() {
           </div>
         </div>
 
+        {active && <div className="draw-crop-controls">
+          <button type="button" className="draw-button" disabled={busy||reviewing||!!singleBusyId} onClick={()=>cropToArrows()}>Crop to arrows</button>
+          <button type="button" className="draw-button" disabled={busy||reviewing||!!singleBusyId||images.length<2} onClick={()=>cropToArrows(true)}>Crop each to arrows</button>
+          <button type="button" className="draw-button" disabled={!crops[active.id]||images.length<2||busy||reviewing||!!singleBusyId} onClick={()=>{const c=cropsRef.current[active.id];if(c)changeCrops(Object.fromEntries(images.map(item=>[item.id,c])));}}>Apply crop to all</button>
+          <button type="button" className="draw-button" disabled={!crops[active.id]||busy||reviewing||!!singleBusyId} onClick={()=>{const next={...cropsRef.current};delete next[active.id];changeCrops(next);}}>Reset crop</button>
+          <label>Max export width <input type="number" min="1" max="16384" placeholder="Original" aria-label="Maximum export width in pixels" value={outputWidth} disabled={busy||reviewing||!!singleBusyId} onChange={e=>{const v=e.target.value;if(v!==''&&(!Number.isInteger(Number(v))||Number(v)<1||Number(v)>16384))return;setOutputWidth(v);exportCache.current.clear();downloaded.current=false;}}/> px</label>
+        </div>}
         <div ref={stage} className={'draw-stage' + (over ? ' is-drop-target' : '')}
           tabIndex={0} aria-label="Image canvas. Wheel or pinch to zoom, plus and minus to zoom, zero to fit. Hold Space and drag to pan.">
           {active ? <div className="draw-zoom-space" key={active.id}
@@ -1151,8 +1202,8 @@ export default function DrawPage() {
                 transform: 'scale(' + zoom + ')', transformOrigin: 'top left' }}>
             <img ref={sourceImage} src={active.url} alt={active.name}
               draggable={false} onLoad={() => { measureFit(); requestPaint(); }} />
-            <canvas ref={canvas} className={tool === 'select' ? 'draw-select-canvas' : ''}
-              aria-label={tool === 'arrow' ? 'Draw an arrow or move an existing annotation' :
+            <canvas ref={canvas} className={tool==='crop'?'draw-crop-canvas':tool === 'select' ? 'draw-select-canvas' : ''}
+              aria-label={tool==='crop'?'Drag to select a crop region':tool === 'arrow' ? 'Draw an arrow or move an existing annotation' :
                 tool === 'text' ? 'Add text or move an existing annotation' :
                 'Select, move or adjust an annotation'}
               onPointerDown={start} onPointerMove={move}
@@ -1204,7 +1255,7 @@ export default function DrawPage() {
         <footer className="draw-footer">
           <span>{active && selected && selected.imageId === active.id ?
             'Drag to move · Delete removes · Arrow keys nudge by 1 pixel · Enter edits text' :
-            tool === 'arrow' ? 'Drag to draw · Select any annotation to move · Pinch / wheel to zoom' :
+            tool==='crop'?'Drag to crop · Original stays intact · Export uses the crop':tool === 'arrow' ? 'Drag to draw · Select any annotation to move · Pinch / wheel to zoom' :
             tool === 'text' ? 'Tap to add text · Drag existing text to move · Pinch / wheel to zoom' :
             'Click to select · Drag to move · Double-click text to edit'}</span>
           <span>{format === 'webp' ? 'WebP' : 'JPEG'} · {images.length} image{images.length === 1 ? '' : 's'}</span>
