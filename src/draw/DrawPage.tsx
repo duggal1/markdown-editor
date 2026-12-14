@@ -109,7 +109,6 @@ export default function DrawPage() {
   const [format, setFormat] = useState<OutputFormat>('webp');
   const [projectName, setProjectName] = useState(initialName);
   const [reviewIntent, setReviewIntent] = useState('');
-  const [reviewKey, setReviewKey] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [reviewProgress, setReviewProgress] = useState('');
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -909,7 +908,6 @@ export default function DrawPage() {
     setReviewing(true); setError('');
     const batch = [...images];
     const intent = reviewIntent.trim() || 'Find visible, actionable design defects only; do not flag deliberate stylistic choices.';
-    const key = reviewKey.trim();
     let cursor = 0, completed = 0, failures = 0, conflicts = 0, marked = 0;
     let lastError = '';
     setReviewProgress('Reviewing 0 / ' + batch.length);
@@ -922,7 +920,7 @@ export default function DrawPage() {
             const cacheKey = item.id + ':' + intent;
             let findings = reviewCache.current.get(cacheKey);
             if (!findings) {
-              findings = await reviewScreenshot(item.file, intent, key, controller.signal);
+              findings = await reviewScreenshot(item.file, intent, controller.signal);
               if (reviewCache.current.size >= 48) reviewCache.current.delete(reviewCache.current.keys().next().value!);
               reviewCache.current.set(cacheKey, findings);
             }
@@ -979,7 +977,7 @@ export default function DrawPage() {
       }));
       setProgress('Packing ZIP…');
       const review = images.flatMap((item, i) => (annotationsRef.current[item.id] || []).flatMap(note =>
-        note.kind === 'arrow' && note.review ? [{ file: entries[i].name, target: { x: note.x2, y: note.y2 }, ...note.review }] : []));
+        note.kind === 'arrow' && note.review ? [{ file: entries[i].name, sourceTarget: { x: note.x2, y: note.y2 }, crop: cropsRef.current[item.id] || null, ...note.review }] : []));
       if (review.length) entries.push({ name: 'review.json', file: new Blob([JSON.stringify({ project: projectName, suggestions: review }, null, 2)], { type: 'application/json' }) });
       const zip = await packZip(entries);
       saveBlob(zip, (projectName.trim().replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 90) ||
@@ -1006,7 +1004,7 @@ export default function DrawPage() {
   return <div className="draw-page" data-draw-theme={drawTheme}>
     <header className="draw-header">
       <div className="draw-heading">
-        <a href={location.hostname==='draw.finrow.pro'?'https://finrow.pro':'/'} className="draw-back" aria-label="Back to Flow"><Icon name="back" size={17} /></a>
+        <a href={location.hostname==='draw.finrow.pro'?'https://markdown.finrow.pro':'/'} className="draw-back" aria-label="Back to Flow"><Icon name="back" size={17} /></a>
         <span className="draw-wordmark"><span className="draw-logo"><FlowMark size={22} /></span>Draw</span>
         <span className="draw-heading-separator" aria-hidden="true" />
         <label className="draw-project-label" htmlFor="draw-project">Project name</label>
@@ -1022,7 +1020,7 @@ export default function DrawPage() {
           <Icon name="imageAdd" size={15} /> Add images
         </motion.button>
         <button type="button" className="draw-button draw-review-toggle" role="switch" aria-checked={reviewOpen} aria-label="Enable Jev"
-          onClick={() => { if (reviewOpen) { reviewAbort.current?.abort(); setReviewKey(''); } setReviewOpen(!reviewOpen); }}><span className="jev-switch-track" aria-hidden="true"><i/></span> Jev {reviewOpen ? 'on' : 'off'}</button>
+          onClick={() => { if (reviewOpen) reviewAbort.current?.abort(); setReviewOpen(!reviewOpen); }}><span className="jev-switch-track" aria-hidden="true"><i/></span> Jev {reviewOpen ? 'on' : 'off'}</button>
         <motion.button {...hoverMotion} className="draw-button draw-button-primary" type="button"
           disabled={!active || busy || !!singleBusyId || reviewing}
           onClick={() => { if (active) void downloadSingle(active); }}>
@@ -1036,12 +1034,13 @@ export default function DrawPage() {
       </div>
     </header>
     {reviewOpen && <section className="draw-review-panel" aria-label="AI screenshot review">
-      <div className="draw-review-heading"><strong>Review with Jev</strong><span>Experimental · screenshots are sent to TypeSafe only when you run review.</span></div>
+      <div className="draw-review-heading"><strong>Jev</strong><span>Review sends screenshots to TypeSafe. Cropping stays on this device.</span></div>
       <textarea aria-label="What should the AI review?" value={reviewIntent} maxLength={1500}
         onChange={event => setReviewIntent(event.target.value)} placeholder="Ask Jev (optional)" disabled={reviewing}/>
       <div className="draw-review-actions">
-        <input type="password" autoComplete="off" aria-label="Private Draw access key" placeholder="Private access key" value={reviewKey} onChange={event => setReviewKey(event.target.value)} disabled={reviewing}/>
-        <button className="draw-button draw-button-primary" type="button" disabled={!images.length || busy || !!singleBusyId || (!reviewing && !reviewKey.trim())}
+        <button className="draw-button" type="button" disabled={!active||busy||reviewing||!!singleBusyId} onClick={()=>cropToArrows()}>Crop to arrows</button>
+        <button className="draw-button" type="button" disabled={!images.length||busy||reviewing||!!singleBusyId} onClick={()=>cropToArrows(true)}>Crop each to arrows</button>
+        <button className="draw-button draw-button-primary" type="button" disabled={!images.length || busy || !!singleBusyId}
           onClick={() => reviewing ? reviewAbort.current?.abort() : void autoReview()}>{reviewing ? 'Stop' : 'Review all ' + images.length}</button>
         <span role="status">{reviewProgress}</span>
       </div>

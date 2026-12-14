@@ -28,12 +28,12 @@ async function prepare(file: File) {
     } finally { canvas.width=0; canvas.height=0; }
   } finally { bitmap.close(); }
 }
-export async function reviewScreenshot(file: File,intent: string,key: string,signal: AbortSignal): Promise<ReviewFinding[]> {
+export async function reviewScreenshot(file: File,intent: string,signal: AbortSignal): Promise<ReviewFinding[]> {
   signal.throwIfAborted();
   const p=await prepare(file);
   signal.throwIfAborted();
   const response=await fetch('/api/draw-review',{method:'POST',credentials:'same-origin',cache:'no-store',
-    headers:{'Content-Type':'application/json','x-flow-draw-key':key},signal,body:JSON.stringify({image:p.data,intent})});
+    headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({image:p.data,intent})});
   const result=await response.json();
   if(!response.ok) throw Error(typeof result.error==='string'?result.error:'Review unavailable');
   if(!Array.isArray(result.findings)) throw Error('Invalid review result');
