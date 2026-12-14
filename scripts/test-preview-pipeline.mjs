@@ -55,6 +55,70 @@ for (let i = 0; i < 5; i++) immediatePreview('small-' + i);
 assert.equal(cachedPreview(text), null, 'LRU entries must be evicted');
 assert.equal((await preparePreview('hello\n\nworld')).chunks.join(''), 'hello\n\nworld');
 
+{
+  const sent = [];
+  const workers = [];
+  const timers = new Map();
+  let timerId = 0;
+  class FakeWorker {
+    constructor() { workers.push(this); }
+    postMessage(message) { sent.push(message); }
+    terminate() { this.terminated = true; }
+    reply(message) {
+      this.onmessage({ data: {
+        requestId: message.requestId, chunks: [message.source], firstLines: [1], continuations: [false],
+      } });
+    }
+  }
+  const mod = { exports: {} };
+  runInNewContext(transpile('src/lib/previewPipeline.ts'), {
+    module: mod, exports: mod.exports, Worker: FakeWorker, DOMException,
+    window: {
+      setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+    require: name => name === './previewChunks' ? chunks.exports : codeModule.exports,
+  });
+  const { preparePreview: prepare, cachedPreview: cache } = mod.exports;
+  const large = id => id + 'x'.repeat(300_000);
+  const a = new AbortController();
+  const first = prepare(large('a'), a.signal);
+  const firstRejected = assert.rejects(first, { name: 'AbortError' });
+  a.abort();
+  const obsolete = [];
+  for (let i = 0; i < 100; i++) {
+    const controller = new AbortController();
+    const result = prepare(large(String(i)), controller.signal);
+    obsolete.push(assert.rejects(result, { name: 'AbortError' }));
+    controller.abort();
+  }
+  const latestSource = large('latest');
+  const latest = prepare(latestSource);
+  assert.equal(sent.length, 1, 'Only the running revision may be cloned to the worker');
+  workers[0].reply(sent[0]);
+  await firstRejected;
+  await Promise.all(obsolete);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 2, 'All 100 obsolete queued revisions must be skipped');
+  assert.equal(sent[1].source, latestSource);
+  assert.equal(cache(large('a')), null, 'Aborted results must not enter the cache');
+  workers[0].reply(sent[1]);
+  assert.equal((await latest).chunks[0], latestSource);
+  await new Promise(resolve => setImmediate(resolve));
+  const failed = prepare(large('failed'));
+  const failedCheck = assert.rejects(failed, /Preview worker unavailable/);
+  workers[0].onerror();
+  await failedCheck;
+  await new Promise(resolve => setImmediate(resolve));
+  const retried = prepare(large('retry'));
+  assert.equal(workers.length, 2);
+  workers[1].reply(sent.at(-1));
+  assert.equal((await retried).source, large('retry'));
+  assert.equal(timers.size, 0, 'No worker timeout should survive a completed request');
+  console.log('Preview queue: 100 obsolete revisions skipped, abort, failure and retry passed.');
+}
+
+
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 assert.match(css, /--preview-orange:var\(--accent-600\)/,
   'Dark preview should use the selected palette at shade 600.');

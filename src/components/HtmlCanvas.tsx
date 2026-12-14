@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { htmlPreviewDocument, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
+import { htmlPreviewDocument, looksLikeHtml, HTML_FRAME_PERMISSIONS } from '../lib/htmlPreview';
 
 type PositionEvent = CustomEvent<{ line: number; total: number }>;
 
@@ -11,7 +11,7 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
   const [ready, setReady] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(source);
-  latest.current = source;
+  useLayoutEffect(() => { latest.current = source; }, [source]);
   // A canvas that initializes at zero size may stay blank forever. Wait for
   // the real viewport rather than requiring a user to reload the page.
   // Width is the "lane is open" signal: a collapsed preview pane reports
@@ -24,22 +24,33 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
     if (!node) return;
     let frame = 0;
     let observer: ResizeObserver | undefined;
+    let visibility: IntersectionObserver | undefined;
+    let visible = !embedded || typeof IntersectionObserver === 'undefined';
     let started = false;
     const check = () => {
       if (started || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (node.clientWidth < 2) return;
+        if (!visible || node.clientWidth < 2) return;
         started = true;
         observer?.disconnect();
+        visibility?.disconnect();
         setRendered(latest.current);
         setReady(true);
       });
     };
     observer = new ResizeObserver(check);
     observer.observe(node);
+    if (embedded && typeof IntersectionObserver !== 'undefined') {
+      visibility = new IntersectionObserver(entries => {
+        const entry = entries[entries.length - 1];
+        visible = Boolean(entry?.isIntersecting);
+        if (visible) check();
+      });
+      visibility.observe(node);
+    }
     check();
-    return () => { observer?.disconnect(); if (frame) cancelAnimationFrame(frame); };
+    return () => { observer?.disconnect(); visibility?.disconnect(); if (frame) cancelAnimationFrame(frame); };
   }, [embedded]);
   const iframe = useRef<HTMLIFrameElement>(null);
   const progress = useRef(0);
@@ -51,7 +62,8 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
     const timer = window.setTimeout(() => setRendered(source), delay);
     return () => clearTimeout(timer);
   }, [source, ready, rendered]);
-  const documentHtml = useMemo(() => htmlPreviewDocument(rendered, { forceLight: followLight && theme === 'light' }), [rendered, followLight, theme]);
+  const documentHtml = useMemo(() => ready ? htmlPreviewDocument(rendered, { forceLight: followLight && theme === 'light' }) : null, [ready, rendered, followLight, theme]);
+  const reserveFrame = useMemo(() => embedded && !ready && looksLikeHtml(source), [embedded, ready, source]);
   useEffect(() => {
     const parent = scrollRef?.current;
     if (!parent) return;
@@ -66,8 +78,10 @@ export default memo(function HtmlCanvas({ source, embedded = false, scrollRef, t
     parent.dispatchEvent(new Event('flow-preview-ready'));
     return () => parent.removeEventListener('flow-preview-position', onPosition);
   }, [scrollRef]);
-  return <div ref={host} className={embedded ? 'html-embedded-preview' : 'html-document-preview'}>
-    {!documentHtml && !embedded && <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>}
+  return <div ref={host} className={embedded ? 'html-embedded-preview' : 'html-document-preview'}
+    style={reserveFrame ? { minHeight: 'min(380px, 55dvh)' } : undefined}
+    aria-busy={!ready && (!embedded || reserveFrame) ? true : undefined}>
+    {ready && !documentHtml && !embedded && <div className="html-preview-unavailable">Paste a valid HTML document to preview it.</div>}
     {ready && documentHtml && <iframe ref={iframe} title={embedded ? 'HTML code preview' : 'HTML document preview'}
       sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads" allow={HTML_FRAME_PERMISSIONS} allowFullScreen srcDoc={documentHtml} loading="eager" referrerPolicy="no-referrer"
       onLoad={() => iframe.current?.contentWindow?.postMessage({

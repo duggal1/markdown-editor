@@ -431,14 +431,19 @@ function VirtualMarkdown({ markdown, scrollRef }: {
   const immediate = useMemo(() => markdown.length < 80_000
     ? immediatePreview(markdown) : cachedPreview(markdown), [markdown]);
   const [workerResult, setWorkerResult] = useState<PreparedPreview | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (immediate) return;
-    let cancelled = false;
-    void preparePreview(markdown).then(result => {
-      if (!cancelled) setWorkerResult(result);
+    const controller = new AbortController();
+    setFailure(null);
+    void preparePreview(markdown, controller.signal).then(result => {
+      if (!controller.signal.aborted) setWorkerResult(result);
+    }, () => {
+      if (!controller.signal.aborted) setFailure(markdown);
     });
-    return () => { cancelled = true; };
-  }, [markdown, immediate]);
+    return () => controller.abort();
+  }, [markdown, immediate, retry]);
   const prepared = immediate || (workerResult?.source === markdown ? workerResult : null);
   const chunks = prepared?.chunks || [];
   const firstLines = prepared?.firstLines || [];
@@ -558,8 +563,11 @@ function VirtualMarkdown({ markdown, scrollRef }: {
 
   const visible = virtualizer.getVirtualItems();
   const firstStart = visible[0]?.start || 0;
-  if (!prepared) return <article className="markdown-preview virtual-markdown" aria-busy="true">
-    <p className="preview-loading">Preparing preview…</p>
+  if (!prepared) return <article className="markdown-preview virtual-markdown" aria-busy={failure !== markdown}>
+    {failure === markdown ? <div className="preview-loading" role="alert">
+      Preview preparation failed. Your source is unchanged.{' '}
+      <button type="button" onClick={() => setRetry(value => value + 1)}>Retry preview</button>
+    </div> : <p className="preview-loading">Preparing preview…</p>}
   </article>;
   return <article className="markdown-preview virtual-markdown">
     <div className="virtual-markdown-canvas" style={{ height: virtualizer.getTotalSize() }}>
