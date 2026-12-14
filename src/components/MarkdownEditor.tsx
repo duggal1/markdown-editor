@@ -154,9 +154,11 @@ function MarkdownEditor({
     let pendingText: Text | null = null;
     let frame: number | null = null;
     let idleTimer: number | null = null;
+    let deadlineTimer: number | null = null;
     const drain = () => {
       if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
       if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      if (deadlineTimer !== null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
       if (pendingText) {
         const doc = pendingText;
         pendingText = null;
@@ -298,7 +300,9 @@ function MarkdownEditor({
             // Keep typing synchronous. Large immutable snapshots are materialized at most
             // once per animation frame, even across a burst of CodeMirror transactions.
             if (update.state.doc.length < 25000) {
-              change.current(update.state.doc.toString(), documentId);
+              // Supersede any queued larger snapshot before publishing the latest text.
+              pendingText = update.state.doc;
+              drain();
             } else {
               pendingText = update.state.doc;
               // CodeMirror owns edits synchronously. Serialize large source text
@@ -307,7 +311,9 @@ function MarkdownEditor({
                 if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
                 if (idleTimer !== null) clearTimeout(idleTimer);
                 idleTimer = window.setTimeout(() => { idleTimer = null; drain(); }, 180);
+                if (deadlineTimer === null) deadlineTimer = window.setTimeout(drain, 600);
               } else if (frame === null) {
+                if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
                 frame = requestAnimationFrame(() => { frame = null; drain(); });
               }
             }

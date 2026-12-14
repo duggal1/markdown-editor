@@ -401,7 +401,10 @@ export default function App() {
             const added = recovered.documents.filter(doc => !live.current.has(doc.id));
             for (const doc of added) { live.current.set(doc.id, doc); startupPending.current.add(doc.id); }
             if (added.length) {
-              setDocs(items => [...items, ...added.filter(doc => !items.some(item => item.id === doc.id))]);
+              setDocs(items => {
+                const existing = new Set(items.map(item => item.id));
+                return [...items, ...added.filter(doc => !existing.has(doc.id))];
+              });
               for (const doc of added) worker?.postMessage({ type: 'upsert', document: asSearchDocument(doc) });
             }
           }).catch(() => { if (alive) setNotice('Some backed-up pages could not be recovered. Local pages are available. Reload to retry.'); });
@@ -762,8 +765,13 @@ export default function App() {
     setDocs(current => {
       // Most visits do not edit anything. Avoid allocating an entire new array
       // in that case, while still reconciling any late editor cleanup or save.
-      if (!current.some(item => (live.current.get(item.id) || item) !== item)) return current;
-      return current.map(item => live.current.get(item.id) || item);
+      let next: FlowDocument[] | undefined;
+      for (let i = 0; i < current.length; i++) {
+        const item = current[i];
+        const latest = live.current.get(item.id) || item;
+        if (latest !== item) { next ??= current.slice(); next[i] = latest; }
+      }
+      return next ?? current;
     });
     setPreviewText(doc.markdown);
     const nextMode = previous === id ? modeRef.current : readPageMode(id);
