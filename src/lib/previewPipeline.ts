@@ -19,7 +19,7 @@ export type PreparedPreview = {
 const preparedCache = new Map<string, PreparedPreview>();
 const MAX_ENTRIES = 4;
 const MAX_SOURCE_CHARS = 2_000_000;
-const pendingSources = new Map<string, Promise<PreparedPreview>>();
+
 
 export function buildPreviewSections(source: string): PreparedPreview {
   const repaired = repairMixedCode(source);
@@ -75,8 +75,8 @@ let previewWorker: Worker | null = null;
 let nextRequest = 0;
 // A worker that never replies (killed, stuck on pathological input, stale
 // chunk after a deploy) must not strand the preview on "Preparing…" forever.
-// Every request is bounded; on timeout the worker is replaced and the caller
-// falls back to building sections synchronously.
+// Every request is bounded; on timeout the worker is replaced. Only modest
+// documents may fall back to synchronous section building.
 const WORKER_TIMEOUT_MS = 10_000;
 
 function killWorker() {
@@ -108,21 +108,59 @@ function availableWorker(): Worker | null {
   } catch { return null; }
 }
 
-/** Offload section splitting of large Markdown, falling back safely. */
-export function preparePreview(source: string): Promise<PreparedPreview> {
-  const existing = pendingSources.get(source);
-  if (existing) return existing;
-  const pending = prepare(source).finally(() => { pendingSources.delete(source); });
-  pendingSources.set(source, pending);
-  return pending;
+type PreviewJob = {
+  source: string;
+  signal?: AbortSignal;
+  resolve: (result: PreparedPreview) => void;
+  reject: (error: unknown) => void;
+  abort: () => void;
+};
+const queue: PreviewJob[] = [];
+let active = false;
+
+function abortError() {
+  return new DOMException('Preview preparation cancelled', 'AbortError');
 }
 
-async function prepare(source: string): Promise<PreparedPreview> {
+function pump() {
+  if (active) return;
+  const job = queue.shift();
+  if (!job) return;
+  active = true;
+  void prepare(job.source, job.signal).then(job.resolve, job.reject).finally(() => {
+    job.signal?.removeEventListener('abort', job.abort);
+    active = false;
+    pump();
+  });
+}
+
+/** One worker request at a time; obsolete queued revisions are removed before cloning. */
+export function preparePreview(source: string, signal?: AbortSignal): Promise<PreparedPreview> {
+  if (signal?.aborted) return Promise.reject(abortError());
+  const cached = cachedPreview(source);
+  if (cached) return Promise.resolve(cached);
+  return new Promise((resolve, reject) => {
+    const job: PreviewJob = {
+      source, signal, resolve, reject,
+      abort: () => {
+        const index = queue.indexOf(job);
+        if (index >= 0) queue.splice(index, 1);
+        reject(abortError());
+      },
+    };
+    signal?.addEventListener('abort', job.abort, { once: true });
+    queue.push(job);
+    pump();
+  });
+}
+
+async function prepare(source: string, signal?: AbortSignal): Promise<PreparedPreview> {
+  if (signal?.aborted) throw abortError();
   const cached = cachedPreview(source);
   if (cached) return cached;
   if (source.length < 80_000) return immediatePreview(source);
   const worker = availableWorker();
-  if (!worker) return immediatePreview(source);
+  if (!worker) return fallbackPreview(source);
   const requestId = ++nextRequest;
   try {
     const payload = await new Promise<PreparedPreview>((resolve, reject) => {
@@ -139,8 +177,16 @@ async function prepare(source: string): Promise<PreparedPreview> {
         reject(error instanceof Error ? error : new Error('Preview worker failed'));
       }
     });
+    if (signal?.aborted) throw abortError();
     return cachePreview({ ...payload, source });
   } catch {
-    return immediatePreview(source);
+    if (signal?.aborted) throw abortError();
+    return fallbackPreview(source);
   }
+}
+
+function fallbackPreview(source: string): PreparedPreview {
+  // Do not turn a failed background worker into a multi-megabyte UI freeze.
+  if (source.length > 250_000) throw new Error('Preview worker unavailable for this large document');
+  return immediatePreview(source);
 }
