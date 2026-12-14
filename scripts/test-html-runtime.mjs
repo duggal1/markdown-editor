@@ -266,6 +266,15 @@ for (const feature of ['fullscreen', 'autoplay', 'picture-in-picture', 'gamepad'
   assert.ok(HTML_FRAME_PERMISSIONS.includes(feature + ' *'));
 }
 const inlineCanvas = readFileSync(new URL('../src/components/HtmlCanvas.tsx', import.meta.url), 'utf8');
+assert.match(inlineCanvas, /let visible = !embedded \|\| typeof IntersectionObserver === 'undefined'/);
+assert.match(inlineCanvas, /if \(!visible \|\| node\.clientWidth < 2\) return;/);
+assert.match(inlineCanvas, /entry\?\.isIntersecting && entry\.intersectionRatio > 0/);
+assert.match(inlineCanvas, /visibility\.observe\(node\)/);
+assert.match(inlineCanvas, /ready \? htmlPreviewDocument\(rendered,/);
+assert.match(inlineCanvas, /setRendered\(latest\.current\)/);
+assert.match(inlineCanvas, /minHeight: 'min\(380px, 55dvh\)'/);
+assert.match(inlineCanvas, /ready && documentHtml && <iframe/);
+
 for (const frame of [player, inlineCanvas]) {
   assert.match(frame, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
   assert.doesNotMatch(frame, /allow-same-origin/);
