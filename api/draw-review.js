@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { analyzeScreenshot } from '../server/draw-review.js';
+import {verifyDrawAccess} from '../server/drawAccess.js';
 
 const digest = value => createHash('sha256').update(value).digest();
 let active = 0, starts = [];
@@ -10,9 +11,10 @@ export default async function handler(req,res) {
   if(req.method !== 'POST') return reply(res,405,{error:'Method not allowed'});
   const apiKey = process.env.TYPESAFE_API_KEY?.trim();
   const access = process.env.FLOW_DRAW_ACCESS_KEY?.trim();
-  if (!apiKey || !access || access.length < 24) return reply(res,503,{error:'Configure TYPESAFE_API_KEY and FLOW_DRAW_ACCESS_KEY (24+ characters) on the server.'});
-  const supplied = req.headers['x-flow-draw-key'];
-  if (typeof supplied !== 'string' || supplied.length > 512 || !timingSafeEqual(digest(supplied),digest(access))) return reply(res,401,{error:'Invalid private Draw access key.'});
+  if (!apiKey) return reply(res,503,{error:'Jev is not configured on the server.'});
+  const supplied=req.headers['x-flow-draw-key'];
+  const legacy=!!access&&access.length>=24&&typeof supplied==='string'&&supplied.length<=512&&timingSafeEqual(digest(supplied),digest(access));
+  if(!legacy&&!(await verifyDrawAccess(req.headers['cf-access-jwt-assertion'],process.env)))return reply(res,401,{error:'Open the protected Draw domain and sign in to use Jev.'});
   let admitted = false;
   try {
     const origin = req.headers.origin;

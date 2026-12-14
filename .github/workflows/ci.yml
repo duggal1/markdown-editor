@@ -44,6 +44,8 @@ jobs:
       - run: npm run test:interactions
       - run: node --import tsx scripts/test-architecture.mjs
       - run: node scripts/test-draw-review.mjs
+      - run: node --import tsx scripts/test-draw-crop.mjs
+      - run: node scripts/test-draw-access.mjs
       - run: npm run test:tasks
       - run: node scripts/test-flow-ai.mjs
       - run: npm run test:planner

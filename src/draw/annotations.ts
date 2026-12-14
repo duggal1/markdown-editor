@@ -1,5 +1,7 @@
+import {cropPixels,type Crop} from './crop';
+
 export type Point = { x: number; y: number };
-export type ArrowStyle = 'sketch' | 'solid' | 'line' | 'fine' | 'curve' | 'marker';
+export type ArrowStyle = 'sketch' | 'solid' | 'line' | 'fine' | 'curve' | 'marker' | 'hairline' | 'thin-curve' | 'double';
 export type ArrowAnnotation = {
   kind: 'arrow'; color: string; x1: number; y1: number; x2: number; y2: number;
   style?: ArrowStyle;
@@ -29,7 +31,17 @@ export function drawAnnotation(
     // Export and preview call this same renderer at native image coordinates.
     // Existing arrows without a style retain the previous solid appearance.
     const style = annotation.style || 'solid';
-    if (style === 'sketch' || style === 'curve' || style === 'marker') {
+    if (style === 'hairline' || style === 'thin-curve' || style === 'double') {
+      const bend=style==='thin-curve'?Math.min(length*.12,scale*.035):0;
+      const cx=(x1+x2)/2-Math.sin(angle)*bend,cy=(y1+y2)/2+Math.cos(angle)*bend;
+      const wing=Math.min(length*.3,Math.max(6,head*.65));
+      ctx.strokeStyle=annotation.color;ctx.lineWidth=Math.max(.75,Math.min(3,scale*.0013));ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.beginPath();ctx.moveTo(x1,y1);ctx.quadraticCurveTo(cx,cy,x2,y2);
+      const tip=(x:number,y:number,t:number)=>{ctx.moveTo(x-wing*Math.cos(t-.48),y-wing*Math.sin(t-.48));ctx.lineTo(x,y);ctx.lineTo(x-wing*Math.cos(t+.48),y-wing*Math.sin(t+.48));};
+      tip(x2,y2,Math.atan2(y2-cy,x2-cx));
+      if(style==='double')tip(x1,y1,angle+Math.PI);
+      ctx.stroke();
+    } else if (style === 'sketch' || style === 'curve' || style === 'marker') {
       const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
       const nx = -uy, ny = ux;
       const bend = Math.min(length * .12, scale * .035);
@@ -127,12 +139,13 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 
 export async function renderExport(
   url: string, annotations: Annotation[], format: OutputFormat,
-  quality = 0.92,
+  quality = 0.92, crop?: Crop, outputWidth?: number,
 ): Promise<Blob> {
   const image = await loadImage(url);
   const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  const region=cropPixels(crop,image.naturalWidth,image.naturalHeight);
+  const ratio=outputWidth&&Number.isFinite(outputWidth)&&outputWidth>0?Math.min(1,outputWidth/region.width):1;
+  canvas.width=Math.max(1,Math.round(region.width*ratio));canvas.height=Math.max(1,Math.round(region.height*ratio));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('The image encoder is unavailable in this browser.');
   try {
@@ -141,8 +154,9 @@ export async function renderExport(
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    ctx.drawImage(image, 0, 0);
-    annotations.forEach(annotation => drawAnnotation(ctx, annotation, canvas.width, canvas.height));
+    ctx.setTransform(canvas.width/region.width,0,0,canvas.height/region.height,-region.x*canvas.width/region.width,-region.y*canvas.height/region.height);
+    ctx.drawImage(image,0,0);
+    annotations.forEach(annotation=>drawAnnotation(ctx,annotation,image.naturalWidth,image.naturalHeight));
     const mime = format === 'jpeg' ? 'image/jpeg' : 'image/webp';
     const result = await new Promise<Blob>((resolve, reject) => {
       try {
@@ -186,7 +200,7 @@ export function hitTestAnnotation(
       const len2 = dx * dx + dy * dy;
       const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
       const dist = Math.hypot(x - ax - t * dx, y - ay - t * dy);
-      if (dist <= tolerance + (annotation.style === 'sketch' || annotation.style === 'curve' ? Math.min(Math.sqrt(len2) * .12, Math.min(width, height) * .035) : 0) + Math.max(2.6, Math.min(15, Math.min(width, height) * 0.0045)) / 2) {
+      if (dist <= tolerance + (annotation.style === 'sketch' || annotation.style === 'curve' || annotation.style === 'thin-curve' ? Math.min(Math.sqrt(len2) * .12, Math.min(width, height) * .035) : 0) + Math.max(2.6, Math.min(15, Math.min(width, height) * 0.0045)) / 2) {
         const tipTolerance = tolerance * 1.1;
         if (Math.hypot(x - bx, y - by) < tipTolerance) return { index, part: 'end' };
         if (Math.hypot(x - ax, y - ay) < tipTolerance) return { index, part: 'start' };

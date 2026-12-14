@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {arrowCrop,cropBetween,cropPixels,validCrop} from '../src/draw/crop.ts';
+const crop=cropBetween({x:.8,y:.9},{x:.2,y:.1});
+assert.deepEqual(crop,{left:.2,top:.1,right:.8,bottom:.9});
+assert.ok(validCrop(crop));
+assert.equal(validCrop({left:0,top:0,right:0,bottom:1}),false);
+assert.deepEqual(cropPixels(crop,1000,500),{x:200,y:50,width:600,height:400});
+assert.equal(arrowCrop([]),undefined);
+const a=arrowCrop([{kind:'arrow',color:'#fff',x1:.1,y1:.2,x2:.9,y2:.8}]);
+assert.equal(a.left,0);assert.equal(a.right,1);
+console.log('Draw crop geometry passed');
