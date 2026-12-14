@@ -102,7 +102,7 @@ function availableWorker(): Worker | null {
       request.resolve({ source: '', chunks: event.data.chunks, firstLines: event.data.firstLines,
         continuations: event.data.continuations, sourceLineMaps: event.data.sourceLineMaps });
     };
-    worker.onerror = () => killWorker();
+    worker.onerror = () => { if (previewWorker === worker) killWorker(); };
     previewWorker = worker;
     return worker;
   } catch { return null; }
@@ -162,6 +162,10 @@ async function prepare(source: string, signal?: AbortSignal): Promise<PreparedPr
   const worker = availableWorker();
   if (!worker) return fallbackPreview(source);
   const requestId = ++nextRequest;
+  const cancelActive = () => {
+    if (inFlight.has(requestId)) killWorker();
+  };
+  signal?.addEventListener('abort', cancelActive, { once: true });
   try {
     const payload = await new Promise<PreparedPreview>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -182,6 +186,8 @@ async function prepare(source: string, signal?: AbortSignal): Promise<PreparedPr
   } catch {
     if (signal?.aborted) throw abortError();
     return fallbackPreview(source);
+  } finally {
+    signal?.removeEventListener('abort', cancelActive);
   }
 }
 

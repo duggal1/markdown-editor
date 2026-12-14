@@ -12,8 +12,10 @@ export function restoreRecent(ids: unknown, documents: readonly Rankable[]): str
   const unique = [...new Set(valid)];
   const seen = new Set(unique);
   // Freeze the initial order for older documents without navigation history.
-  return [...unique, ...[...documents].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-    .filter(doc => !seen.has(doc.id)).map(doc => doc.id)];
+  const missing = documents.filter(doc => !seen.has(doc.id));
+  if (!missing.length) return unique;
+  missing.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return [...unique, ...missing.map(doc => doc.id)];
 }
 /** Navigation history is for Previous page only, never sidebar placement. */
 export function sortWorkspaceDocuments<T extends Rankable>(documents: readonly T[]): T[] {
