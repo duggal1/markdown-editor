@@ -266,15 +266,101 @@ for (const feature of ['fullscreen', 'autoplay', 'picture-in-picture', 'gamepad'
   assert.ok(HTML_FRAME_PERMISSIONS.includes(feature + ' *'));
 }
 const inlineCanvas = readFileSync(new URL('../src/components/HtmlCanvas.tsx', import.meta.url), 'utf8');
-assert.match(inlineCanvas, /let visible = !embedded \|\| typeof IntersectionObserver === 'undefined'/);
-assert.match(inlineCanvas, /if \(!visible \|\| node\.clientWidth < 2\) return;/);
-assert.match(inlineCanvas, /entry\?\.isIntersecting && entry\.intersectionRatio > 0/);
-assert.match(inlineCanvas, /visibility\.observe\(node\)/);
-assert.match(inlineCanvas, /ready \? htmlPreviewDocument\(rendered,/);
-assert.match(inlineCanvas, /setRendered\(latest\.current\)/);
-assert.match(inlineCanvas, /minHeight: 'min\(380px, 55dvh\)'/);
-assert.match(inlineCanvas, /ready && documentHtml && <iframe/);
-
+// Execute the actual readiness effect against controllable browser primitives.
+function exerciseCanvasGate(embedded, hasObserver = true) {
+  const effects = [];
+  const state = [];
+  const frames = new Map();
+  let nextFrame = 0;
+  let cursor = 0;
+  let host;
+  let resize;
+  let intersection;
+  let constructions = 0;
+  const react = {
+    memo: fn => fn,
+    useState: initial => {
+      const index = state.length;
+      state.push(initial);
+      return [initial, value => { state[index] = value; }];
+    },
+    useRef: value => {
+      const ref = { current: value };
+      if (cursor++ === 0) host = ref;
+      return ref;
+    },
+    useLayoutEffect: fn => effects.push(fn),
+    useEffect: () => {},
+    useMemo: fn => fn(),
+  };
+  const mod = { exports: {} };
+  runInNewContext(ts.transpileModule(inlineCanvas, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText, {
+    module: mod, exports: mod.exports,
+    require: name => {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null };
+      return { looksLikeHtml: () => true, htmlPreviewDocument: () => { constructions++; return '<html>'; } };
+    },
+    ResizeObserver: class {
+      constructor(fn) { resize = fn; }
+      observe() {}
+      disconnect() {}
+    },
+    IntersectionObserver: hasObserver ? class {
+      constructor(fn) { intersection = fn; }
+      observe() {}
+      disconnect() {}
+    } : undefined,
+    requestAnimationFrame: fn => { frames.set(++nextFrame, fn); return nextFrame; },
+    cancelAnimationFrame: id => frames.delete(id),
+  });
+  mod.exports.default({ source: '<html>latest</html>', embedded, theme: 'dark' });
+  assert.equal(constructions, 0, 'Do not construct an HTML document before readiness');
+  host.current = { clientWidth: 0 };
+  const cleanups = effects.map(fn => fn());
+  function paint() {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach(fn => fn());
+  }
+  return {
+    state, paint,
+    width: value => { host.current.clientWidth = value; resize(); },
+    intersect: (...values) => intersection(values.map(isIntersecting => ({ isIntersecting, intersectionRatio: 0 }))),
+    dispose: () => cleanups.forEach(fn => fn?.()),
+  };
+}
+{
+  const gate = exerciseCanvasGate(true);
+  gate.width(800); gate.paint();
+  assert.equal(gate.state[1], false, 'Offscreen HTML must not start');
+  gate.intersect(true, false); gate.paint();
+  assert.equal(gate.state[1], false, 'Latest intersection wins');
+  gate.intersect(true); gate.paint();
+  assert.equal(gate.state[1], true, 'Boundary intersection must not strand the iframe');
+  gate.dispose();
+}
+{
+  const gate = exerciseCanvasGate(false);
+  gate.paint();
+  assert.equal(gate.state[1], false, 'Collapsed standalone pane must wait');
+  gate.width(800); gate.paint();
+  assert.equal(gate.state[1], true, 'Standalone HTML must not wait for intersection');
+  gate.dispose();
+}
+{
+  const gate = exerciseCanvasGate(true, false);
+  gate.width(800); gate.paint();
+  assert.equal(gate.state[1], true, 'Browsers without IntersectionObserver retain previews');
+  gate.dispose();
+}
+{
+  const gate = exerciseCanvasGate(true);
+  gate.width(800); gate.intersect(true); gate.dispose(); gate.paint();
+  assert.equal(gate.state[1], false, 'Unmount cancels queued initialization');
+}
 for (const frame of [player, inlineCanvas]) {
   assert.match(frame, /allow=\{HTML_FRAME_PERMISSIONS\} allowFullScreen/);
   assert.doesNotMatch(frame, /allow-same-origin/);
