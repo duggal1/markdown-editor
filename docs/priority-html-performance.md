@@ -29,3 +29,10 @@ Make the last-open document usable before unrelated HTML is read, parsed or exec
 
 ## Execution status
 Initial patch scope: defer embedded HTML preparation and execution; retain active full-page behavior. Subsequent metadata and demand-loading migration is a separate correctness-critical stage, not implicitly completed by iframe laziness. Browser proof and production validation required before completion.
+
+### Second-pass review and evidence
+- Fixed zero-ratio boundary intersection and moved latest-source ref updates to committed layout effects. The frame gate consumes the most recent intersection notification and cancels queued initialization on unmount.
+- The preview worker accepts one dispatched revision at a time; the preview component aborts obsolete queued work. Aborted results are not cached. One already-running revision can finish (or time out) before the newest queued revision starts. This is not incremental parsing yet.
+- Large worker failures (>250,000 characters) present an explicit retry rather than force a synchronous parse. This intentionally trades an unavailable preview for editor responsiveness when the worker is broken. Source remains unchanged.
+- Focused Node VM tests passed on Git-blob-verified copies of HtmlCanvas.tsx (767b1e72f90f1583fc4df0fbf5565f368a09e930) and previewPipeline.ts (8684f91aba9baa4775dfde0d6bc93cd0a5548518), with controlled hooks/worker dependencies. A Chromium hook harness using native IntersectionObserver and ResizeObserver also verified offscreen-to-visible activation. These are not full React integration tests or workspace performance measurements.
+- Full checkout blocked by DNS in the execution environment. Full build, existing CI suite, end-to-end persistence and representative latency measurements are pending. The primary metadata/body split is still outstanding; do not claim catalog loading is fixed. App.tsx has many full-body consumers, including editing, delete/move, planners, search, backup, publishing, recovery, export and draft expiry. A partial metadata substitution could corrupt data, so no storage migration is shipped in this PR.
